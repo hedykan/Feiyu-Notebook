@@ -86,6 +86,11 @@ void onTick(const Event &ev, void *) {
         uint32_t now = (uint32_t)ev.i;
         if (agent::waitingForNet() && now - lastNet > 20000) lastNet = now, agent::retryOffline();
     }
+    {   // idle, 大肥鱼 changes what she does every few seconds (D46): the page is drawn again then
+        static uint32_t slot = 0;
+        uint32_t now = (uint32_t)ev.i, k = now / 5000;
+        if (k != slot) slot = k, a.invalidate();
+    }
     talk::tick((uint32_t)ev.i);
     orient::tick((uint32_t)ev.i);
     phoneTick(a);
@@ -220,6 +225,7 @@ Res doNb(Call &c) {
         if (ok) worker::kick();   // a reply to take: the waiting round goes on
         return ok ? c.ok("fakes=%d", helper::fakes()) : c.fail("full", "at most 4 scripted replies, each under 160 bytes");
     }
+    if (!strcmp(op, "pose")) return c.ok("pose=%s", herPose(rest));   // tests: her pose now, or for a step (D46)
     if (!strcmp(op, "date")) {   // "2026-12-08 18:32:05", the person's time: the clock, as a reply's Date would set it
         int y, mo, d, h, mi, s;
         if (sscanf(rest, "%d-%d-%d %d:%d:%d", &y, &mo, &d, &h, &mi, &s) != 6) return c.fail("usage", "nb date YYYY-MM-DD HH:MM:SS");
