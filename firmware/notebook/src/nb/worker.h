@@ -13,6 +13,8 @@ void kick();                 // any task: a round soon
 void tick(uint32_t now);     // front task, every frame: waiting work is tried again now and then
 bool busy();                 // a round is queued or running
 const char *activity();      // what it does now ("转写 #12 第 1/2 段"), "" when idle
+enum class Phase : uint8_t { None, Net, Hear, Organise };   // the same as a kind: waiting for the network / the time, hearing, organising
+Phase phase();
 uint32_t changes();          // counts changes to the inbox: pages reload when it moves
 void changed();              // any task: the inbox changed (a redraw is asked for)
 

@@ -9,9 +9,11 @@
 
 #include <atomic>
 
+#include "../core/agent/agent.h"
 #include "../core/agent/transcript.h"
 #include "../core/app/app.h"
 #include "../core/clock/clock.h"
+#include "../core/fs/card.h"
 #include "../core/fs/config.h"
 #include "../core/net/setup.h"
 #include "../core/net/wifi.h"
@@ -49,14 +51,56 @@ void redraw() {
     app().bus.post(ev);
 }
 
-// her pose and head now (design §6): listening while recording, thinking while the worker works, glad
-// or worried for a while after she said something, else idle
+// what her step is doing (App::progress: "第 N 步 · read …", "… · sh nb web …"): a pose for it (D46)
+Pose stepPose(const char *progress) {
+    if (strstr(progress, "已暂停")) return Pose::Sit;
+    const char *d = strstr(progress, " · ");
+    if (!d) return Pose::Think;
+    d += strlen(" · ");
+    auto is = [&](const char *w) { return !strncmp(d, w, strlen(w)); };
+    if (is("sh nb web")) return Pose::Walk;   // out on the web
+    if (is("read ") || is("sh nb find") || is("sh nb todos") || is("sh nb open") || is("sh nb inbox") || is("sh nb cats") || is("sh ls"))
+        return Pose::Read;
+    if (is("write ") || is("edit ") || is("sh nb note") || is("sh nb addcat") || is("sh nb retry") || is("sh append")) return Pose::Work;
+    if (is("sh nb show")) return Pose::Wave;   // showing a page
+    if (is("sh ")) return Pose::Work;
+    return Pose::Think;
+}
+
+// her pose now (D46): what she is doing - listening while recording, her step while she works on what was
+// said to her, the inbox's work (hearing, organising; asleep while it waits for the network); glad or
+// worried for a while after she said something; else the core's idle play (sit, wave, hop, rice, asleep
+// after a while)
 Pose pose() {
+    App &a = app();
     const worker::Said &s = worker::said();
     if (rec::recording()) return Pose::Listen;
+    if (a.waiting) return stepPose(a.progress);
     if (s.at && hal::ms() - s.at < ERROR_MS) return s.bad ? Pose::Error : Pose::Happy;
-    if (worker::activity()[0]) return Pose::Think;
-    return Pose::Idle;
+    switch (worker::phase()) {
+    case worker::Phase::Net: return Pose::Sleep;
+    case worker::Phase::Hear: return Pose::Listen;
+    case worker::Phase::Organise: return Pose::Work;
+    default: break;
+    }
+    if (agent::waitingForNet()) return Pose::Sleep;
+    return mascotPose(a, false);
+}
+}  // namespace
+const char *herPose(const char *progress) { return poseName(progress && *progress ? stepPose(progress) : pose()); }
+namespace {
+// she moves (the page redraws every frame) while something is going on
+bool herBusy() { return app().waiting || rec::recording() || worker::busy() || worker::activity()[0]; }
+
+// her place at the bottom right of every page (D45): above her line on the pages that have it, else above
+// the hint bar. What is chosen on the page (a row, the reading cursor: focusTop..focusBottom) she leaves
+// alone: when it comes under her she steps out of sight
+constexpr int HER_W = 34, HER_H = 33;
+int herTop(bool sayLine) { return (sayLine ? (int)SAY_Y : FOOT_Y) - HER_H; }
+void herCorner(App &a, Gfx &g, bool sayLine, int focusTop = -1, int focusBottom = -1) {
+    const int y = herTop(sayLine);
+    if (focusBottom > y + 2 && focusTop < y + HER_H) return;
+    mascot(g, pose(), W - HER_W, y, a.now);
 }
 Mood mood() {
     switch (pose()) {
@@ -136,7 +180,7 @@ public:
     uint32_t seen = 0xFFFFFFFF;
     int sel = 0;
     const char *route() const override { return "inbox"; }
-    bool animated() const override { return rec::recording() || worker::busy() || worker::activity()[0]; }
+    bool animated() const override { return herBusy(); }
     enum { A_UP = 1, A_DOWN, A_OPEN, A_TYPE, A_DIR };
     KeyTable keys(App &) const override {
         static const KeyBind B[] = {
@@ -190,7 +234,8 @@ public:
             const Row &r = rows[i];
             row(g, 0, BODY_Y + (i - top) * ROW_H, w, ROW_H, r.text, inbox::label(r.state, r.her), r.src == 'k' ? IC_EDIT : IC_SPEAKER, i == sel);
         }
-        mascot(g, pose(), W - 34, SAY_Y - 33, a.now);   // standing at the bottom right, over the rows
+        const int sy = BODY_Y + (sel - top) * ROW_H;
+        herCorner(a, g, true, nRows ? sy : -1, nRows ? sy + ROW_H : -1);   // over the rows, the chosen one left alone
         sayLine(g);
         hints(g, keys(a));
     }
@@ -525,6 +570,7 @@ const void *readerOwner = nullptr;
 class TextPage : public Page {
 public:
     int top = 0, lines = 0;
+    bool animated() const override { return herBusy(); }
     virtual void load() = 0;
     virtual const char *title() const = 0;
     enum { A_UP = 1, A_DOWN, A_NUM };
@@ -556,16 +602,17 @@ public:
         g.clear(T.bg);
         header(g, IC_INFO, title(), nullptr, a.status);
         const int shown = (FOOT_Y - BODY_Y - 2) / 13;
-        if (linked()) {   // where the cursor's line is first, then the page put where it shows (D43)
-            markdown(g, s, 4, BODY_Y + 1, W - 12, 0, top, true);
-            follow(shown);
-        }
+        if (linked())   // where the cursor's line is first, then the page put where it shows (D43)
+            follow(shown, markdown(g, s, 4, BODY_Y + 1, W - 12, 0, top, true));
         lines = markdown(g, s, 4, BODY_Y + 1, W - 12, shown, top, linked());
         scrollMarks(g, W - 5, BODY_Y + 1, FOOT_Y - 2, top > 0, top + shown < lines);
+        int fT = -1, fB = -1;
+        if (linked()) fT = BODY_Y + 1 + (curV - top) * 13, fB = fT + curNL * 13;   // the cursor's line
+        herCorner(a, g, false, fT, fB);
         bar(a, g);
     }
     virtual bool linked() const { return false; }
-    virtual void follow(int) {}
+    virtual void follow(int, int) {}
     virtual void bar(App &a, Gfx &g) { hints(g, keys(a)); }
 };
 
@@ -642,13 +689,20 @@ public:
         };
         return {B, 6};
     }
-    // the page follows the cursor: its whole line on screen; a line taller than the screen from the end it came in by
-    void follow(int shown) override {
-        if (curNL <= shown) {
+    // the page follows the cursor: its whole line on screen, above 大肥鱼 in the corner while the text goes on
+    // below (D45); a line taller than the screen from the end it came in by. `total`: the text's lines
+    void follow(int shown, int total) override {
+        const int clear = (herTop(false) - (BODY_Y + 1)) / 13, room = clear > 0 ? clear : 1;
+        if (curNL <= room) {
+            if (curV < top) top = curV;
+            if (curV + curNL > top + room) top = curV + curNL - room;
+        } else if (curNL <= shown) {
             if (curV < top) top = curV;
             if (curV + curNL > top + shown) top = curV + curNL - shown;
         } else if (came) top = came > 0 ? curV : curV + curNL - shown;
         else if (curV + curNL <= top || curV >= top + shown) top = curV;
+        const int last = total > shown ? total - shown : 0;   // at the end the text stays down: she steps aside
+        if (top > last && curV + curNL <= last + shown) top = last;
         came = 0;
     }
     void follow(const char *target) {
@@ -762,6 +816,7 @@ class DirPage : public Page {
 public:
     int sel = 0;
     const char *route() const override { return "dir"; }
+    bool animated() const override { return herBusy(); }
     enum { A_UP = 1, A_DOWN, A_OPEN, A_CATS };
     void reload() {
         dirReady = false, sel = 0;
@@ -824,6 +879,8 @@ public:
         int top = sel >= shown ? sel - shown + 1 : 0;
         for (int i = top; dirReady && i < nDirRows && i < top + shown; ++i)
             row(g, 0, BODY_Y + (i - top) * ROW_H, W, ROW_H, dirRows[i].name, dirRows[i].dir ? ">" : "", dirRows[i].dir ? IC_SAVE : IC_INFO, i == sel);
+        const int sy = BODY_Y + (sel - top) * ROW_H;
+        herCorner(a, g, false, nDirRows ? sy : -1, nDirRows ? sy + ROW_H : -1);
         hints(g, keys(a));
     }
 };
@@ -854,6 +911,7 @@ public:
     TextBox box;
     bool typing = false;
     const char *route() const override { return "cats"; }
+    bool animated() const override { return herBusy() || typing; }
     bool textMode() const override { return typing; }
     enum { A_NEW = 1 };
     void enter(App &) override {
@@ -913,6 +971,7 @@ public:
             g.text(FONT12, catsShown.name[i], x + 5, y + 1, T.text);
             x += w + 4;
         }
+        if (!typing) herCorner(a, g, false);
         if (catsMsg[0]) g.text(FONT8, catsMsg, 6, FOOT_Y - 30, T.acc);
         if (typing) {
             box.drawBar(g, 4, FOOT_Y - 16, W - 8);
@@ -1125,7 +1184,7 @@ public:
             paragraph(g, FONT12, turns[i].text, x, y, w, most, turns[i].mine ? T.accL : T.text, TURN_LH, skip);
         }
         scrollMarks(g, W - 3, top, SAY_Y - 2, first > 0, up > 0);
-        mascot(g, a.waiting ? Pose::Think : pose(), W - 34, SAY_Y - 33, a.now);   // standing at the bottom right, over the words
+        herCorner(a, g, true);   // standing at the bottom right, over the words
         sayLine(g);
         hints(g, keys(a));
     }
@@ -1229,12 +1288,32 @@ void todoJob(void *v) {   // one line a todo: date｜text｜note; whole lines on
     }
 }
 
+// ------------------------------------------------------------------ the boot screen (D47): on the home page
+// for its first moments and until the card is up; what is wrong with the card is said here
+constexpr uint32_t BOOT_MS = 1500;
+bool booting() { return hal::ms() < BOOT_MS || card::state() != card::State::Mounted; }
+void bootScreen(App &a, Gfx &g) {
+    g.clear(T.bg);
+    const int cx = W / 2, top = H / 2 - 52;
+    g.text(FONT12, tr("肥鱼笔记本", "Feiyu Notebook"), cx, top, T.hi, AL_C, 0, 2);
+    g.text(FONT12, tr("随身灵感仓库", "A pocket vault for ideas"), cx, top + 30, T.acc, AL_C);
+    mascot(g, Pose::Wave, cx - 16, top + 50, a.now);
+    const char *st = nullptr;
+    switch (card::state()) {
+    case card::State::Starting: case card::State::Mounted: st = tr("读卡中…", "Reading the card…"); break;
+    case card::State::Failed: st = tr("TF 卡读不了：请用 FAT32 格式化后重启", "The TF card cannot be read: format it FAT32, restart"); break;
+    default: st = tr("没插 TF 卡：插上后重启", "No TF card: put one in, restart"); break;
+    }
+    g.text(FONT8, st, cx, top + 92, card::state() == card::State::Starting || card::state() == card::State::Mounted ? T.dim : T.warn, AL_C, W - 8);
+    g.text(FONT8, "v" FY_VERSION, cx, H - 12, T.dim, AL_C);
+}
+
 class TodayPage : public Page {
 public:
     int sel = 0;
     uint32_t seenRows = 0xFFFFFFFF;
     const char *route() const override { return "home"; }
-    bool animated() const override { return rec::recording() || worker::busy() || worker::activity()[0]; }
+    bool animated() const override { return herBusy() || booting(); }
     enum { A_UP = 1, A_DOWN, A_OPEN, A_INBOX, A_DIR, A_TYPE };
     KeyTable keys(App &) const override {
         static const KeyBind B[] = {
@@ -1286,6 +1365,7 @@ public:
         }
     }
     void draw(App &a, Gfx &g, const NodeList &) override {
+        if (booting()) return bootScreen(a, g);
         g.clear(T.bg);
         char today[16] = "";
         uint32_t now = clock::now();
@@ -1301,9 +1381,10 @@ public:
         if (!nTodos) g.text(FONT12, todosReady ? tr("没有没勾的待办", "Nothing left to do") : tr("读取中…", "Reading…"), 8, y + 1, T.dim), y += ROW_H;
         const int inboxRows = nRows < 3 ? nRows : 3;
         const int room = (SAY_Y - 2 - y - (inboxRows ? 11 + inboxRows * ROW_H : 0)) / ROW_H;
-        int top = sel >= room ? sel - room + 1 : 0;
+        int top = sel >= room ? sel - room + 1 : 0, fT = -1, fB = -1;
         for (int i = top; i < nTodos && i < top + room; ++i, y += ROW_H) {
             const Todo &t = todos[i];
+            if (i == sel) fT = y, fB = y + ROW_H;
             bool late = t.date[0] && today[0] && strcmp(t.date, today) < 0;
             row(g, 0, y, W, ROW_H, t.text, t.date[0] ? t.date + 5 : "", IC_NONE, i == sel, late);
         }
@@ -1315,7 +1396,7 @@ public:
                 row(g, 0, y, W, ROW_H, rows[i].text, inbox::label(rows[i].state, rows[i].her), rows[i].src == 'k' ? IC_EDIT : IC_SPEAKER, false);
             }
         }
-        mascot(g, pose(), W - 34, SAY_Y - 33, a.now);
+        herCorner(a, g, true, fT, fB);
         sayLine(g);
         hints(g, keys(a));
     }
@@ -1330,7 +1411,7 @@ public:
     enum Row { R_LANG, R_TURN, R_LIGHT, R_PHONE, R_WIFI, R_ABOUT, ROWS };
     enum { A_UP = 1, A_DOWN, A_LEFT, A_RIGHT, A_OK };
     const char *route() const override { return ROUTE_SETTINGS; }
-    bool animated() const override { return wifi::state() == wifi::State::Connecting; }
+    bool animated() const override { return wifi::state() == wifi::State::Connecting || herBusy(); }
     KeyTable keys(App &) const override {
         static const KeyBind B[] = {
             {K_UP, 0, FN_NO, A_UP, nullptr, "上一项", "Up", 0},
@@ -1410,12 +1491,16 @@ public:
         g.clear(T.bg);
         header(g, IC_STAR, tr("设置", "Settings"), nullptr, a.status);
         int y = BODY_Y + 3;
+        int fT = -1, fB = -1;
         for (int r = 0; r < ROWS && y + ROW_H <= SAY_Y; ++r, y += ROW_H) {
             if (r == R_WIFI) y += 4;   // the shown-only rows, a little apart
             const char *l, *v;
             rowText(r, l, v);
-            row(g, 0, y, W, ROW_H, l, v, IC_NONE, r == sel);
+            const bool under = y + ROW_H > herTop(true) && r != sel;   // a row under her: its value moves left of her
+            row(g, 0, y, under ? W - HER_W : W, ROW_H, l, v, IC_NONE, r == sel);
+            if (r == sel) fT = y, fB = y + ROW_H;
         }
+        herCorner(a, g, true, fT, fB);
         sayLine(g);
         hints(g, keys(a));
     }

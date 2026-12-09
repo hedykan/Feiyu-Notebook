@@ -504,6 +504,23 @@ def s_ask_offline():
     check(log.count("你在吗") == 1, "G-10", "the question is in her chat once", log[-400:])
 
 
+def s_her_pose():
+    # 大肥鱼's pose follows what she does (D46): her step, the inbox's work, the network
+    c = Card("her_pose")
+    def pose(arg=""):
+        m = re.findall(r"OK pose=(\w+)", c.run("wait 300\nnb pose " + arg + "\n"))
+        return m[-1] if m else None
+    steps = [("第 2 步 · sh nb web 今天天气", "walk"), ("第 1 步 · read /saves/nb/笔记/a.md", "read"), ("第 1 步 · sh nb find 爬山", "read"),
+             ("第 1 步 · sh nb todos", "read"), ("第 3 步 · edit /saves/nb/笔记/a.md", "work"), ("第 2 步 · sh nb note 3", "work"),
+             ("第 2 步 · sh nb show home", "wave"), ("第 4 步 · 已暂停", "sit"), ("第 1 步 · 思考", "think")]
+    got = [(p, pose(p)) for p, _ in steps]
+    check(all(g == w for (_, g), (_, w) in zip(got, steps)), "G-25", "each kind of step has its pose", str(got))
+    idle = pose()
+    check(idle in ("idle", "sit", "wave", "hop", "float", "rice", "sleep"), "G-25", "idle, she plays (sit / wave / hop ...)", str(idle))
+    m = re.findall(r"OK pose=(\w+)", c.run(DATE + "net off\nwait 2500\nask 你在吗\nwait 800\nnb pose\n"))
+    check(m[-1:] == ["sleep"], "G-25", "a question waiting for the network: asleep", str(m))
+
+
 # ---------------------------------------------------------------------------------------- acceptance
 def accept():
     c = s_split()
@@ -728,7 +745,7 @@ def main():
         accept()
     else:
         for s in (s_split, s_same_thing, s_checks, s_bare_todo, s_fail_three, s_rollback, s_offline_order, s_pieces, s_keys_record,
-                  s_her_note, s_her_open, s_her_web, s_her_tick, s_her_todos, s_her_undecided, s_her_offline, s_ask_offline):
+                  s_her_note, s_her_open, s_her_web, s_her_tick, s_her_todos, s_her_undecided, s_her_offline, s_ask_offline, s_her_pose):
             print("==", s.__name__)
             s()
     bad = [r for r in results if not r[0]]

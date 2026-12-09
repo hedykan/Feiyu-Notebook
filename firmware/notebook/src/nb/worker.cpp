@@ -44,10 +44,12 @@ std::atomic<bool> queued{false}, running{false}, waiting{false};
 std::atomic<uint32_t> nChanges{0};
 uint32_t lastTry = 0;
 char act[64] = "";
+std::atomic<uint8_t> ph{0};   // Phase
 Said lastSaid;
 bool firstRound = true;
 
-void setAct(const char *f, int a = 0, int b = 0, int c = 0) {
+void setAct(Phase p, const char *f, int a = 0, int b = 0, int c = 0) {
+    ph = (uint8_t)p;
     snprintf(act, sizeof act, f, a, b, c);
     changed();
 }
@@ -75,8 +77,8 @@ Step recognise(inbox::Entry &e) {
         fs::Result r;
         inbox::segPath(e.seq, k, "txt", p, sizeof p);
         if (fs::size(sysId(), p, r) >= 0) continue;
-        if (!online(why, sizeof why)) return setAct(tr("等网络", "Waiting for Wi-Fi")), STOP;
-        setAct(tr("转写 #%d 第 %d/%d 段", "Hearing #%d part %d/%d"), e.seq, k + 1, e.segs);
+        if (!online(why, sizeof why)) return setAct(Phase::Net, tr("等网络", "Waiting for Wi-Fi")), STOP;
+        setAct(Phase::Hear, tr("转写 #%d 第 %d/%d 段", "Hearing #%d part %d/%d"), e.seq, k + 1, e.segs);
         char pcm[48];
         inbox::segPath(e.seq, k, "pcm", pcm, sizeof pcm);
         helper::Work w{blk->a, A_BYTES, blk->b, B_BYTES};
@@ -157,8 +159,8 @@ Step logIt(inbox::Entry &e) {
     char why[120] = "";
     if (!e.logged) {
         if (!e.at) {   // said before the clock was known, on an earlier boot: the time it is logged
-            if (!clock::now() && !helper::scripted() && !helper::syncClock(why, sizeof why)) return setAct(tr("等时间（联网后继续）", "Waiting for the time (Wi-Fi)")), STOP;
-            if (!clock::now()) return setAct(tr("等时间（联网后继续）", "Waiting for the time (Wi-Fi)")), STOP;
+            if (!clock::now() && !helper::scripted() && !helper::syncClock(why, sizeof why)) return setAct(Phase::Net, tr("等时间（联网后继续）", "Waiting for the time (Wi-Fi)")), STOP;
+            if (!clock::now()) return setAct(Phase::Net, tr("等时间（联网后继续）", "Waiting for the time (Wi-Fi)")), STOP;
             e.at = clock::now();
         }
         if (!words(e, why, sizeof why)) return snprintf(e.err, sizeof e.err, "%s", why), inbox::save(e), STOP;
@@ -174,8 +176,8 @@ Step logIt(inbox::Entry &e) {
 
 Step organise(inbox::Entry &e) {
     char why[120] = "";
-    if (!online(why, sizeof why)) return setAct(tr("等网络", "Waiting for Wi-Fi")), STOP;
-    setAct(tr("整理 #%d", "Organising #%d"), e.seq);
+    if (!online(why, sizeof why)) return setAct(Phase::Net, tr("等网络", "Waiting for Wi-Fi")), STOP;
+    setAct(Phase::Organise, tr("整理 #%d", "Organising #%d"), e.seq);
     if (!words(e, why, sizeof why)) return snprintf(e.err, sizeof e.err, "%s", why), inbox::save(e), STOP;
     book::rollback(e.seq);   // what a cut attempt left
     Cats cats;
@@ -241,7 +243,7 @@ void round(const char *) {
     }
     firstRound = false;
     waiting = wait;
-    if (!wait) act[0] = 0;
+    if (!wait) act[0] = 0, ph = 0;
     running = false;
     changed();
 }
@@ -354,6 +356,7 @@ void tick(uint32_t now) {
 
 bool busy() { return queued || running; }
 const char *activity() { return act; }
+Phase phase() { return (Phase)ph.load(); }
 uint32_t changes() { return nChanges; }
 void changed() {
     ++nChanges;
