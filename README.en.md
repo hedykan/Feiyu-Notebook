@@ -71,6 +71,19 @@ The vault's own names stay Chinese in every language: the folders `日志` (logs
 - [GitHub Releases](https://github.com/hedykan/Feiyu-Notebook/releases): flash the firmware at 0x0 (`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<version>-cardputer-adv.bin`), install and upgrade alike, the TF card untouched
 - M5Burner: search "Feiyu Notebook"
 
+## The two keys
+
+The firmware holds no keys; enter them on the phone setup page after the first boot (Fn+S → "Phone setup"). Both are needed:
+
+| Key | For | Where |
+|:--|:--|:--|
+| DeepSeek | organising notes, answers, web search | [DeepSeek Platform](https://platform.deepseek.com) → API Keys → Create API key |
+| Qwen (Alibaba Cloud Model Studio, 百炼) | speech to text (qwen3-asr-flash) | [Model Studio console, mainland China](https://bailian.console.aliyun.com) → API-KEY (top right) → Create |
+
+- Both are pay-as-you-go: the account needs a balance (or a new user's free quota); without one the device reports that the call failed.
+- **Qwen must be a mainland-China Model Studio key**: the firmware calls `dashscope.aliyuncs.com`. A key from Alibaba Cloud International (Singapore, `dashscope-intl`) does not work there, and speech recognition fails. Support for the international endpoint is planned.
+- A key is shown once: copy it straight into the setup page. It is kept in plain text in `/feiyu/secrets/` on the TF card, so do not lend the card.
+
 ## Build and flash
 
 Needs [arduino-cli](https://arduino.github.io/arduino-cli/) with the M5Stack ESP32 boards; the desktop build also needs SDL2 and the M5GFX sources.
@@ -84,7 +97,7 @@ make accept                       # key acceptance: every key of every page answ
 
 `ESP32_LIBS` and `M5GFX` in the `Makefile` point at local library folders; set them for your machine.
 
-After the first boot press Fn+S for Settings → "Phone setup": scan the first code to join the device's hotspot, the second to open the setup page, then enter the Wi-Fi, a DeepSeek key (notes, answers, search) and a Qwen key (speech to text, qwen3-asr-flash).
+After the first boot press Fn+S for Settings → "Phone setup": scan the first code to join the device's hotspot, the second to open the setup page, then enter the Wi-Fi, a DeepSeek key (notes, answers, search) and a Qwen key (speech to text, qwen3-asr-flash); where to get them: "The two keys" above.
 
 ## Documents (Chinese)
 

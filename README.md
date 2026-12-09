@@ -71,6 +71,19 @@
 - [GitHub Releases](https://github.com/hedykan/Feiyu-Notebook/releases)：固件写到 0x0（`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<版本>-cardputer-adv.bin`），首次安装和升级相同，不动 TF 卡
 - M5Burner：搜「Feiyu Notebook」
 
+## 准备两个 Key
+
+固件里不带任何 Key，第一次开机后在手机设置页填（Fn+S →「手机设置」）。两个都要：
+
+| Key | 用来做什么 | 去哪申请 |
+|:--|:--|:--|
+| DeepSeek | 整理笔记、回答、联网搜索 | [DeepSeek 开放平台](https://platform.deepseek.com) → API Keys → 创建 API Key |
+| 通义千问（阿里云百炼） | 语音转文字（qwen3-asr-flash） | [阿里云百炼控制台](https://bailian.console.aliyun.com) → 右上角 API-KEY → 创建 |
+
+- 两个都按用量计费，账户里要有余额（或新用户的免费额度），没余额时设备会提示调用失败。
+- **通义千问只支持中国内地的百炼**（固件请求的是 `dashscope.aliyuncs.com`）。阿里云国际站（新加坡）的 Key 在这个地址上用不了，语音会识别失败。
+- Key 只显示一次，复制后直接填进设置页；它以明文存在 TF 卡的 `/feiyu/secrets/` 里，别把卡借给别人。
+
 ## 构建与刷写
 
 需要 [arduino-cli](https://arduino.github.io/arduino-cli/)（M5Stack ESP32 板包）；桌面版另需 SDL2 和 M5GFX 源码。
@@ -84,7 +97,7 @@ make accept                       # 按键验收：每页每个键都有反应
 
 `Makefile` 里的 `ESP32_LIBS`、`M5GFX` 指向本地的库目录，按自己的环境改。
 
-首次开机后按 Fn+S 打开设置 →「手机设置」：手机扫第一个码连上设备热点，扫第二个码打开设置网页，填 Wi-Fi、DeepSeek 密钥（整理、对话、搜索）和通义千问密钥（语音识别，qwen3-asr-flash）。
+首次开机后按 Fn+S 打开设置 →「手机设置」：手机扫第一个码连上设备热点，扫第二个码打开设置网页，填 Wi-Fi、DeepSeek 密钥（整理、对话、搜索）和通义千问密钥（语音识别，qwen3-asr-flash），两个 Key 怎么申请见上面「准备两个 Key」。
 
 ## 文档
 
