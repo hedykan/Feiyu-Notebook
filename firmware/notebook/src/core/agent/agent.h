@@ -54,7 +54,6 @@ bool idle();    // nothing asked of her is waiting or being worked on
 // sets it on the chat page (Fn+A) or by telling her; she changes the line when asked.
 enum class Pace : uint8_t { Step, Result, All };
 Pace pace();                    // as last read or set (the chat page shows it)
-void setPace(Pace p);           // front task: the line written on the card (a storage job)
 const char *paceName(Pace p);   // 每步都停 / 每个成果停 / 一口气做完
 void stop();    // any task: the question under way ends after its current step (a person's word)
 

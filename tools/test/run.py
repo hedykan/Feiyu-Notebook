@@ -384,6 +384,26 @@ def s_her_note():
           "her page shows what was said (without the entry's head) and her reply", str(home))
 
 
+def s_organise_net():
+    # organising over the (scripted) network (docs/11): the request is sent as it is built, the reply
+    # lands over the words; a 500 first (its body elsewhere), the retry sends the same words again
+    c = Card("organise_net")
+    items = [{"to": "新建", "title": "买猫粮", "category": "待办", "tags": [], "body": "",
+              "todos": [{"text": "买猫粮", "date": "2026-12-09"}], "related": []}]
+    d = os.path.join(c.dir, "net")
+    os.makedirs(d, exist_ok=True)
+    err = json.dumps({"error": {"message": "busy"}}).encode()
+    ok = json.dumps({"choices": [{"message": {"content": json.dumps({"items": items}, ensure_ascii=False)}}]}, ensure_ascii=False).encode()
+    for i, (st, b) in enumerate((("500 Internal Server Error", err), ("200 OK", ok)), 1):
+        with open(os.path.join(d, f"{i}.http"), "wb") as h:
+            h.write(b"HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % (st.encode(), len(b)) + b)
+    out = talk_run(c, d, DATE + "nb type 明天买猫粮，\"两袋\"\nawait nb\n")
+    reqs = re.findall(r"NETREQ \d+ .*", out)
+    check(len(reqs) == 2 and all("length=ok" in q and "json=ok" in q for q in reqs), "G-14", "the request is sent as it is built: its length and JSON are right, twice", str(reqs))
+    e = c.entries().get(1, {})
+    check(e.get("state") == "d" and "笔记/待办/买猫粮.md" in c.vault(), "G-14", "the retry after a 500 organises it (the words were not overwritten)", str(e) + out[-400:])
+
+
 def s_her_open():
     # words to her ("打开…"): dropped from the notes, and the note opened on screen
     c = s_split()
@@ -745,7 +765,7 @@ def main():
         accept()
     else:
         for s in (s_split, s_same_thing, s_checks, s_bare_todo, s_fail_three, s_rollback, s_offline_order, s_pieces, s_keys_record,
-                  s_her_note, s_her_open, s_her_web, s_her_tick, s_her_todos, s_her_undecided, s_her_offline, s_ask_offline, s_her_pose):
+                  s_organise_net, s_her_note, s_her_open, s_her_web, s_her_tick, s_her_todos, s_her_undecided, s_her_offline, s_ask_offline, s_her_pose):
             print("==", s.__name__)
             s()
     bad = [r for r in results if not r[0]]

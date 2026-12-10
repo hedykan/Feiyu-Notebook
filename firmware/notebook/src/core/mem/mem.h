@@ -20,8 +20,10 @@ constexpr uint32_t REC_BYTES = 24 * 1024u;
 constexpr uint32_t TLS_BYTES = 40 * 1024u;
 // the feiyu task's turn: her question's windows (core/agent, ~14 KB)
 constexpr uint32_t TURN_BYTES = 16 * 1024u;
-// the notebook's inbox work: request and reply buffers, the words, the records (nb/worker.cpp)
-constexpr uint32_t WORK_BYTES = 38 * 1024u;
+// the notebook's inbox work (nb/worker.cpp): the words and the reply over them 12, the notebook's
+// scratch 8, the latest notes 4.6, the items 1.7; requests are sent as they are built (no buffer).
+// Not shared with the turn: she organises an entry inside her turn (nb note)
+constexpr uint32_t WORK_BYTES = 28 * 1024u;   // 26.4 KB on the device, 27.5 on the 64-bit desktop
 // the reading pages' text (nb/pages.cpp)
 constexpr uint32_t READ_BYTES = 6 * 1024u;
 // reserve: radio 46.4 + association 11.6 + lwIP data in flight 6.4 + slack 4.8 (D40)
