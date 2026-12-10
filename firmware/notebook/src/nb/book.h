@@ -1,4 +1,4 @@
-// ③ The notebook: the only code that writes the Obsidian vault (/saves/nb on the card's /feiyu).
+// ③ The notebook: the only code that writes the Obsidian vault (/saves/nb on the card's /feiyu-notebook).
 // Only adds (D18): new notes, sections at a note's end, lines at a log's end; nothing written is
 // changed or removed, except a failed attempt taken back to where it began. It never calls a model.
 //   分类.md                      the category table (D14): "- 想法" a line

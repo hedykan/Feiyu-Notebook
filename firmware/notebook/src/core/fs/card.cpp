@@ -30,8 +30,8 @@ uint64_t capacity = 0;
 char io[512];
 char ob[256];
 int obn = 0;
-constexpr int FULL = 160;   // card root + "/feiyu" + a file tree path + suffix
-constexpr int PATH_FULL_MAX = 3 + 6 + fs::PATH_LEN + 7;   // "/sd" "/feiyu" path ".fy-new" (desktop roots are longer)
+constexpr int FULL = 160;   // card root + "/feiyu-notebook" + a file tree path + suffix
+constexpr int PATH_FULL_MAX = 3 + 15 + fs::PATH_LEN + 7;   // "/sd" "/feiyu-notebook" path ".fy-new" (desktop roots are longer)
 char F[FULL], FN[FULL], FO[FULL];   // target, X.fy-new, X.fy-old
 
 // what the storage region holds (D36): the mounted driver plus each open file, measured
@@ -813,8 +813,8 @@ void cleanup() {
     dropKept();
     fs::Result r;
     if (!usable(r)) return;
-    // only where the notebook writes (D54): a card that also held FeiyuOS has its carts, assets and
-    // saves beside ours, and walking them made the boot's first storage job last 5 to 11 s
+    // only where the notebook writes (D54): a card that held FeiyuOS had its carts, assets and saves
+    // beside ours under /feiyu (before D55), and walking them made the boot's first storage job last 5 to 11 s
     static const char *const MINE[] = {"/agent", "/saves/nb", "/config", "/secrets", "/tmp"};
     for (const char *m : MINE) {
         snprintf(walk, sizeof walk, "%s%s%s", hal::cardRoot(), ROOT, m);

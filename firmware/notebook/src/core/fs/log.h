@@ -19,7 +19,7 @@ static_assert(RAM_BYTES[0] > LINE && RAM_BYTES[1] > LINE && RAM_BYTES[2] > LINE,
 constexpr uint32_t FLUSH_MS = 10000;         // pending lines reach the card at most this late
 
 const char *name(Stream s);                   // out err boot
-const char *cardPath(Stream s);              // /feiyu/log/<name>
+const char *cardPath(Stream s);              // /feiyu-notebook/log/<name>
 bool byName(const char *n, Stream &out);
 
 void put(Stream s, const char *fmt, ...) __attribute__((format(printf, 2, 3)));   // any task; never blocks

@@ -27,7 +27,7 @@ os::Mutex m;
 bool flushQueued = false;   // guarded by m
 uint32_t lastFlush = 0, droppedTotal = 0;
 const char *const NAMES[STREAMS] = {"out", "err", "boot"};
-const char *const PATHS[STREAMS] = {"/feiyu/log/out", "/feiyu/log/err", "/feiyu/log/boot"};
+const char *const PATHS[STREAMS] = {"/feiyu-notebook/log/out", "/feiyu-notebook/log/err", "/feiyu-notebook/log/boot"};
 
 void flushJob(const char *) { flush(); }
 
