@@ -13,8 +13,8 @@
 namespace fy::setup {
 
 constexpr uint32_t IDLE_MS = 10 * 60 * 1000;
-enum class State : uint8_t { Off, Starting, On, Joining, Failed };
-const char *stateName(State s);   // off starting on joining failed
+enum class State : uint8_t { Off, Starting, On, Joining, Restarting, Failed };
+const char *stateName(State s);   // off starting on joining restarting failed
 
 void start();   // front task: opens the hotspot (on the feiyu task)
 void stop();    // front task: closes it; Wi-Fi is joined after

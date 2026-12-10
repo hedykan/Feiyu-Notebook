@@ -1553,6 +1553,7 @@ public:
             return url ? tr("设置页没自动打开？扫这张码，或在浏览器打开下面的地址", "No page yet? Scan this, or open the address below")
                        : tr("扫码连上热点，手机会自动打开设置页", "Scan to join the hotspot: the page opens by itself");
         case setup::State::Joining: return tr("好了，去连 Wi-Fi", "Done: joining Wi-Fi");
+        case setup::State::Restarting: return tr("设置已保存，重启一下", "Settings saved: restarting");
         case setup::State::Failed: return tr("热点开不了，按 ` 返回再试", "No hotspot: ` and try again");
         default: return tr("热点已关", "Hotspot off");
         }
