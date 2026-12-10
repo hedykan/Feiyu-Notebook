@@ -116,7 +116,7 @@ void App::begin(const char *firstRoute) {
     mem::noteBoot(mem::BOOT_HAL);
     // the frame buffer before the regions are carved (D144): its layout is the setting kept in NVS
     // (the card is read later, on the storage task)
-    if (!S.begin(hal::keepGet(SCREEN_KEY, 0) != 0)) {
+    if (!S.begin(hal::keepGet(SCREEN_KEY, 1) != 0)) {
         hal::writeLine("ERR no memory for the frame buffer");
         abort();
     }
@@ -593,8 +593,8 @@ int App::perfReport(char *out, int cap) {
 }
 
 // Each new low of the free heap since boot (2 KB below the last one told, or any under 8 KB) is told
-// on the console with what was going on: the page, the mascot's state, the storage queue, a lent
-// block. The heap's worst moment happens in another task between two frames; what runs then is
+// on the console with what was going on: the page, the mascot's state, the storage queue, TLS
+// allocations that went to the heap. The heap's worst moment happens in another task between two frames; what runs then is
 // still running a frame later (the 11-21 hunt: a first request took it from 31 KB to 0.5 KB).
 void App::watchHeap() {
     int m = hal::heapMinFree();
@@ -607,11 +607,10 @@ void App::watchHeap() {
     heapLow_ = m;
     char ag[160], l[300];
     agent::statusLine(ag, sizeof ag);
-    uint32_t times, peak, fallbacks;
-    hal::tlsLent(times, peak, fallbacks);
-    snprintf(l, sizeof l, "MEMLOW min=%d free=%d largest=%d t=%u route=%s %.48s storage=%d lent=%d tls_fallbacks=%u", m,
-             hal::freeHeap(), hal::heapLargest(), (unsigned)now, route(), ag + 6, tasks::queued(1), (int)mem::lent(),
-             (unsigned)fallbacks);
+    uint32_t conns, fallbacks;
+    hal::tlsStats(conns, fallbacks);
+    snprintf(l, sizeof l, "MEMLOW min=%d free=%d largest=%d t=%u route=%s %.48s storage=%d tls_fallbacks=%u", m,
+             hal::freeHeap(), hal::heapLargest(), (unsigned)now, route(), ag + 6, tasks::queued(1), (unsigned)fallbacks);
     consoleWrite(l);
 }
 

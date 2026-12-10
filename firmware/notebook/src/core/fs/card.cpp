@@ -63,6 +63,25 @@ void closeFile(File &f) {
 
 void full(const char *path, char *out, const char *suffix = "") { snprintf(out, FULL, "%s%s%s", hal::cardRoot(), path, suffix); }
 
+// The file appended to last stays open (docs/11): a recording appends a chunk every few hundred ms,
+// and each open of a file walks its folder from the start (the inbox's 220 long names: ~120 ms an
+// append, as long as a chunk lasts). Anything else the card is asked to do closes it first: the
+// driver has STORAGE_FILES slots, and nothing else sees a file that is open for appending.
+File kept;
+char keptPath[FULL] = "";
+void dropKept() {
+    if (kept.fd < 0) return;
+    closeFile(kept);
+    keptPath[0] = 0;
+}
+// a read, a listing or a log line takes one slot: the kept file stays unless it is the one asked for
+void dropKeptIf(const char *path) {
+    if (kept.fd < 0) return;
+    char f[FULL];
+    full(path, f);
+    if (!strcmp(f, keptPath)) dropKept();
+}
+
 // the file tree name of a card path, for messages; nothing under /secrets is named
 void shown(const char *path, char *out, int cap) {
     const char *p = !strncmp(path, ROOT, strlen(ROOT)) ? path + strlen(ROOT) : path;
@@ -250,6 +269,7 @@ static void mountNow() {
 }
 
 void boot() {
+    dropKept();
     if (hal::keepGet("sdoff", 0)) {
         st = (uint8_t)State::Off;
         logs::put(logs::OUT, "card: switched off (sd on to use it)");
@@ -259,6 +279,7 @@ void boot() {
 }
 
 void setOn(bool on) {
+    dropKept();
     hal::keepSet("sdoff", on ? 0 : 1);
     if (!on) {
         if (state() == State::Mounted) {
@@ -274,6 +295,7 @@ void setOn(bool on) {
 }
 
 int readAt(const char *path, uint32_t off, char *out, int cap) {
+    dropKeptIf(path);
     fs::Result r;
     if (!usable(r) || cap < 1) return -1;
     char f[FULL];
@@ -294,6 +316,7 @@ int readAt(const char *path, uint32_t off, char *out, int cap) {
 }
 
 long size(const char *path) {
+    dropKeptIf(path);
     fs::Result r;
     if (!usable(r)) return -1;
     char f[FULL];
@@ -303,6 +326,7 @@ long size(const char *path) {
 }
 
 fs::Result readTo(const char *path, fs::LineWindow &w, uint32_t *more) {
+    dropKeptIf(path);
     fs::Result r;
     if (more) *more = 0;
     if (!usable(r)) return r;
@@ -332,6 +356,7 @@ fs::Result readTo(const char *path, fs::LineWindow &w, uint32_t *more) {
 }
 
 fs::Result writeSafe(const char *path, Source &src, int cut) {
+    dropKept();
     fs::Result r;
     if (!usable(r)) return r;
     char *f = F, *fn = FN;
@@ -385,6 +410,7 @@ fs::Result writeSafe(const char *path, Source &src, int cut) {
 }
 
 fs::Result edit(const char *path, const char *p, size_t m, const char *nt, size_t nn) {
+    dropKept();
     fs::Result r;
     if (!usable(r)) return r;
     if (!m) {
@@ -482,6 +508,7 @@ fs::Result edit(const char *path, const char *p, size_t m, const char *nt, size_
 }
 
 fs::Result list(const char *path, fs::Sink &sink) {
+    dropKeptIf(path);
     fs::Result r;
     if (!usable(r)) return r;
     char f[FULL];
@@ -513,6 +540,7 @@ fs::Result list(const char *path, fs::Sink &sink) {
 }
 
 fs::Result remove(const char *path) {
+    dropKept();
     fs::Result r;
     if (!usable(r)) return r;
     char f[FULL];
@@ -538,6 +566,7 @@ fs::Result remove(const char *path) {
 }
 
 fs::Result keep(const char *path, const char *dir, const char *flat, bool move, int perName, int total, char *kept, int cap) {
+    dropKept();
     fs::Result r;
     kept[0] = 0;
     if (!usable(r)) return r;
@@ -620,6 +649,7 @@ fs::Result keep(const char *path, const char *dir, const char *flat, bool move, 
 }
 
 fs::Result rename(const char *from, const char *to) {
+    dropKept();
     fs::Result r;
     if (!usable(r)) return r;
     char f[FULL], t[FULL];
@@ -635,8 +665,16 @@ fs::Result append(const char *path, const char *s, size_t n, uint32_t cap) {
     char f[FULL], f1[FULL];
     full(path, f);
     full(path, f1, ".1");
+    if (kept.fd >= 0 && !strcmp(keptPath, f) && cap == 0xFFFFFFFFu) {   // the same file again: no open
+        bool ok = ::write(kept.fd, s, n) == (int)n && ::fsync(kept.fd) == 0;
+        int e = errno;
+        if (!ok) dropKept();
+        return ok ? r : fail("append", path, e);
+    }
+    if (cap == 0xFFFFFFFFu) dropKept();   // another file to keep open instead
+    else dropKeptIf(path);               // a log line beside it
     struct stat st0;
-    if (statOf(f, st0) && (uint32_t)st0.st_size + n > cap) {
+    if (cap != 0xFFFFFFFFu && statOf(f, st0) && (uint32_t)st0.st_size + n > cap) {
         ::unlink(f1);
         if (::rename(f, f1) != 0) return fail("rotate", path, errno);
     }
@@ -645,12 +683,19 @@ fs::Result append(const char *path, const char *s, size_t n, uint32_t cap) {
     if (openFile(f, O_WRONLY | O_CREAT | O_APPEND, fd) < 0) return fail("open", path, errno);
     bool ok = ::write(fd.fd, s, n) == (int)n;
     int e = errno;
+    // without a cap (a recording's pieces) it stays open for the next append; capped files (logs) rotate
+    if (ok && cap == 0xFFFFFFFFu && ::fsync(fd.fd) == 0 && strlen(f) < sizeof keptPath) {
+        kept = fd;
+        snprintf(keptPath, sizeof keptPath, "%s", f);
+        return r;
+    }
     closeFile(fd);
     if (!ok) return fail("append", path, e);
     return r;
 }
 
 int readSmall(const char *path, char *outBuf, int cap) {
+    dropKeptIf(path);
     fs::Result r;
     if (!usable(r) || cap < 1) return -1;
     char f[FULL];
@@ -760,6 +805,7 @@ void cleanDir(int depth) {
 }  // namespace
 
 void cleanup() {
+    dropKept();
     fs::Result r;
     if (!usable(r)) return;
     snprintf(walk, sizeof walk, "%s%s", hal::cardRoot(), ROOT);

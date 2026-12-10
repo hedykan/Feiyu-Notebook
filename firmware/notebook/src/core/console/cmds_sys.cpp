@@ -164,23 +164,9 @@ void xtaskJob(const char *line) {
 }
 
 // net up | net get <url>: the network layer by hand (Wi-Fi, TLS, a whole reply), on the feiyu task
-void *lentHere = nullptr;   // net lend: the block held between the two commands
 
 void netJob(const char *arg) {
     char msg[cmd::LINE], why[112] = "";
-    if (!strncmp(arg, "lend ", 5)) {   // what a TLS connection does (D79), without one: for testing
-        int kib = atoi(arg + 5);
-        if (kib > 0 && !lentHere) {
-            lentHere = mem::borrow((uint32_t)kib * 1024);
-            snprintf(msg, sizeof msg, "NET lend %s bytes=%d", lentHere ? "ok" : "refused", kib * 1024);
-        } else {
-            mem::giveBack(lentHere);
-            snprintf(msg, sizeof msg, "NET lend back=%s", lentHere ? "yes" : "none");
-            lentHere = nullptr;
-        }
-        consoleWrite(msg);
-        return;
-    }
     if (!strcmp(arg, "off") || !strcmp(arg, "on")) {
         net::setEnabled(arg[1] == 'n');
         snprintf(msg, sizeof msg, "NET %s", arg);
@@ -276,7 +262,6 @@ Res doNet(Call &c) {
     if (!strcmp(op, "up") || !strcmp(op, "off") || !strcmp(op, "on")) fit = text::copy(arg, sizeof arg, op);
     else if (!strcmp(op, "get") && c.has(1)) fit = text::format(arg, sizeof arg, "get %s", c.arg(1));
     else if (!strcmp(op, "post") && c.has(2)) fit = text::format(arg, sizeof arg, "post %s %s", c.arg(1), c.arg(2));
-    else if (!strcmp(op, "lend") && c.has(1)) fit = text::format(arg, sizeof arg, "lend %d", atoi(c.arg(1)));
     else if (!strcmp(op, "keep")) {   // keep-alive on or off, or how it went (12-02)
         if (c.has(1)) net::setKeep(!strcmp(c.arg(1), "on"));
         uint32_t opened, reused;
@@ -284,7 +269,7 @@ Res doNet(Call &c) {
         return c.ok("keep %s opened=%u reused=%u kept=%d", net::keepEnabled() ? "on" : "off", (unsigned)opened, (unsigned)reused,
                     net::kept() ? 1 : 0);
     }
-    else return c.fail("usage", "net up | net get <url> | net post <url> <bytes> | net off | net on | net lend <KiB>|0 | net keep [on|off]");
+    else return c.fail("usage", "net up | net get <url> | net post <url> <bytes> | net off | net on | net keep [on|off]");
     if (!fit) return c.fail("too-long", "the url is too long: a job on the feiyu task takes at most %d bytes", tasks::JOB_ARG - 1);
     if (!tasks::feiyu(netJob, arg)) return c.fail("busy", "the feiyu task's queue is full");
     return c.ok("queued");
@@ -349,8 +334,8 @@ const Arg A_FPS[] = {{"ms", Kind::Int, false, "每帧最短毫秒数：33 为正
 const Arg A_SECRET[] = {{"op", Kind::Word, false, "list、set 或 unset"},
                         {"name", Kind::Word, true, "密钥名，如 wifi.ssid、deepseek.key"},
                         {"value", Kind::Text, true, "set 的值；不会回显，也不进日志"}};
-const Arg A_NET[] = {{"op", Kind::Word, false, "up、get、post、off、on 或 lend"},
-                     {"url", Kind::Word, true, "get / post 的 http:// 或 https:// 地址；lend 的 KiB（0 还回去）"},
+const Arg A_NET[] = {{"op", Kind::Word, false, "up、get、post、off、on 或 keep"},
+                     {"url", Kind::Word, true, "get / post 的 http:// 或 https:// 地址"},
                      {"bytes", Kind::Word, true, "post：正文字节数（内存里生成，不读卡），或 @<文件>（边读卡边发，同肥鱼的请求）"}};
 const Arg A_PHONE[] = {{"op", Kind::Word, false, "start、stop、status 或 req"},
                        {"method", Kind::Word, true, "req：GET 或 POST"},
@@ -405,8 +390,7 @@ const Cmd SYS[] = {
      "在肥鱼任务上执行，立刻返回 OK queued。net up 用密钥 wifi.ssid / wifi.password 连 Wi-Fi，做完打一行 "
      "NET up ok|failed ms=<耗时>；net get 再取整个回复（证书按内置证书包校验），打一行 NET get <ok|错误> status=<状态码> "
      "bytes=<字节数> attempts=<尝试次数> ms=<耗时> heap=<空闲堆> head=<回复开头>。net off 断开 Wi-Fi 并拒绝再连（飞行模式），"
-     "net on 恢复；各打一行 NET off|on。net lend <KiB> 像 TLS 连接那样向游戏区借一块（D79：没有卡带在运行时，工作台的卡带存储挂起），"
-     "打一行 NET lend ok|refused bytes=…；net lend 0 还回去，打 NET lend back=yes|none。测试用。",
+     "net on 恢复；各打一行 NET off|on。测试用。",
      "net up\nnet get https://api.deepseek.com/\nnet off", doNet},
     {"xtask", A_XTASK, 1, cmd::HUMAN, Cat::Debug, 0, "让肥鱼任务执行一条命令",
      "把命令行交给肥鱼任务，经命令表执行（界面命令再排进前台任务），和以后肥鱼的 sh 走同一条路。"

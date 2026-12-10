@@ -36,7 +36,7 @@ constexpr uint32_t hexOf(uint16_t px) {   // a frame pixel back to 0xRRGGBB (low
     return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
 }
 
-constexpr const char *SCREEN_KEY = "screen8";   // the setting, in NVS (hal::keepGet): 1 = indexed from the next boot
+constexpr const char *SCREEN_KEY = "screen8";   // in NVS (hal::keepGet): indexed (1, the default since docs/11: half the bytes) or RGB565 (0) from the next boot
 
 class Screen {
 public:

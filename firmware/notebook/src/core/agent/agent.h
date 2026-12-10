@@ -64,9 +64,6 @@ int statusLine(char *out, int cap);
 // tests: what a string becomes inside the request body's JSON (invalid UTF-8 -> \\ufffd)
 bool escapeForTest(const char *s, size_t n, std::string &out, bool more = false);
 bool busy();    // a question is being worked on
-// front task: the agent block is back from a game that borrowed it (D98); a question asked
-// meanwhile starts now
-void released();
 // front task: she stops after the step under way and waits (paused), or goes on; words said while
 // she works (a question asked meanwhile) go into her conversation at her next step and end a pause
 void pause();

@@ -23,11 +23,11 @@ namespace fy::nb::worker {
 
 namespace {
 
-// ---- the game block, cut once (front task, at boot)
-constexpr int A_BYTES = 12 * 1024;    // a request (and the notebook's scratch once it is sent); 12 KB leaves the recording's 8 KB room
+// ---- the work region (mem::WORK) and the reading text (mem::READ), carved at boot (docs/11)
+constexpr int A_BYTES = 12 * 1024;    // a request (and the notebook's scratch once it is sent)
 constexpr int B_BYTES = 12 * 1024;    // a reply
 constexpr int WORDS = 6 * 1024;       // the words of the entry being organised (about 5 minutes said)
-constexpr int READER = 6 * 1024;
+constexpr int READER = (int)mem::READ_BYTES;
 struct Block {
     char a[A_BYTES];
     char b[B_BYTES];
@@ -36,8 +36,7 @@ struct Block {
     Items items;
 };
 Block *blk = nullptr;
-void *tlsBlock = nullptr;
-bool tlsOut = false;
+static_assert(sizeof(Block) <= mem::WORK_BYTES, "the inbox work fits its region");
 char *reader = nullptr;
 
 std::atomic<bool> queued{false}, running{false}, waiting{false};
@@ -309,29 +308,16 @@ int find(const char *q, char *out, int cap) {
     return hits;
 }
 
-namespace {
-
-void *lend(uint32_t bytes) {
-    if (tlsOut || !tlsBlock || bytes > mem::TLS_LEND_BYTES) return nullptr;
-    tlsOut = true;
-    return tlsBlock;
-}
-void giveBack(void *b) {
-    if (b == tlsBlock) tlsOut = false;
-}
-
-}  // namespace
-
 void begin() {
-    Arena &g = mem::arena(mem::GAME);
-    tlsBlock = g.alloc(mem::TLS_LEND_BYTES);
-    blk = static_cast<Block *>(g.alloc(sizeof(Block)));
-    reader = static_cast<char *>(g.alloc(READER));
-    if (!tlsBlock || !blk || !reader) {
-        consoleWrite("ERR nb: the game block is too small for the notebook");
+    blk = static_cast<Block *>(mem::block(mem::WORK));
+    reader = static_cast<char *>(mem::block(mem::READ));
+    if (!blk || !reader) {
+        blk = nullptr, reader = nullptr;
+        consoleWrite("ERR nb: no memory for the inbox (mem regions)");
         return;
     }
-    mem::setLender(lend, giveBack);
+    mem::report(mem::WORK, sizeof(Block));
+    mem::report(mem::READ, READER);
     inbox::countBoot();
     char l[96];
     snprintf(l, sizeof l, "NB ready boot=%u work=%u bytes", (unsigned)inbox::bootNo(), (unsigned)sizeof(Block));

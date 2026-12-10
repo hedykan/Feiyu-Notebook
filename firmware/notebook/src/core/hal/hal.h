@@ -34,7 +34,6 @@ int freeHeap();                                    // bytes, -1 when unknown
 int heapLargest();                                 // largest free block, bytes, -1 when unknown
 int heapMinFree();                                 // lowest free heap since boot, -1 when unknown
 void *allocRegion(size_t bytes);                   // 8-byte aligned internal RAM for a memory region
-void freeRegion(void *block);                      // one lent to the game while a cartridge played (D98)
 bool radio(bool on);                               // Wi-Fi radio on (station mode, not connected) or off
 bool radioOn();
 uint32_t radioHeap();   // what the radio took from the heap when it started (0: off; the net reserve, D36)
@@ -70,7 +69,7 @@ using WebFn = void (*)(const WebReq &rq, WebRes &res, void *ctx);
 bool webStart(WebFn fn, void *ctx);
 void webPoll();
 void webStop();
-void tlsLent(uint32_t &times, uint32_t &peak, uint32_t &heapFallbacks);   // TLS on a lent game block (D79): how often, the most used, allocations that went to the heap
+void tlsStats(uint32_t &connections, uint32_t &heapFallbacks);   // TLS connections opened, and their allocations that went to the heap (the TLS region full)
 void wifiDisconnect();
 void netBegin();                                   // the hal's sockets become the network's (net::setConnFactory)
 const char *resetReason();                         // why this boot happened: poweron, sw, panic, task_wdt, brownout, usb ...
@@ -79,9 +78,10 @@ void setPortrait(bool on);                         // the panel turned: portrait
 bool accel(float &x, float &y, float &z);          // gravity on the device's axes, in g; false: no IMU (the first Cardputer, the desktop)
 bool setLcdClock(int mhz);                         // the panel's SPI write clock (a test: 40 or 80, D122)
 void setVolume(int level);                         // speaker volume 0..255 (nothing plays yet)
-// the microphone (M8): 16-bit mono samples at rate; the speaker is off while it runs. micQueue
-// starts filling buf and returns at once (false when two buffers are queued already); micBusy
-// says how many queued buffers are not full yet (0..2), so two make a ping-pong.
+// the microphone (M8, docs/11): 16-bit mono samples at rate. micQueue hands it a buffer to fill after
+// the ones already queued and returns at once (false when MIC_QUEUE are queued); micBusy says how
+// many queued buffers are not full yet, so a ring of them is filled while the full ones are written.
+constexpr int MIC_QUEUE = 8;
 bool micBegin(uint32_t rate);
 bool micQueue(int16_t *buf, size_t n);
 int micBusy();

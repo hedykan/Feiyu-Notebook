@@ -143,6 +143,7 @@ void loadRows(const char *) {
     Row tmp;
     int got = 0;
     for (int i = 0; i < n; ++i) {
+        tasks::storageService();   // a recording's writes between two entries (docs/11)
         inbox::Entry e;
         if (!inbox::load(seqs[i], e)) continue;
         tmp = Row{};
@@ -1230,6 +1231,7 @@ int collectTodos(Todo *got) {
     });
     int n = 0;
     for (int i = 0; i < nRel; ++i) {
+        tasks::storageService();   // a recording's writes between two notes (docs/11)
         char p[112];
         snprintf(p, sizeof p, "%s/%s", book::VAULT, rels[i]);
         eachLine(p, [&](char *l) {

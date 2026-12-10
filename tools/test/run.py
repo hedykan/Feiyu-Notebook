@@ -308,12 +308,12 @@ def s_pieces():
 
 def s_keys_record():
     c = Card("record")
-    c.run(DATE + "nb g0 down\nwait 1500\nnb g0 up\nawait nb\nnb hold on\nkey tab\nwait 1200\nnb hold off\nawait nb\nkey tab\nawait nb\n")
+    c.run(DATE + "nbkey g0 down\nwait 1500\nnbkey g0 up\nawait nb\nnbkey hold on\nkey tab\nwait 1200\nnbkey hold off\nawait nb\nkey tab\nawait nb\n")
     out = c.out
     e = c.entries()
     check(len(e) == 2 and all(x["state"] == "a" and int(x["ms"]) >= 900 for x in e.values()), "G-11", "holding G0 or Tab records; letting go keeps it", str(e))
     check("NB rec dropped" in out, "G-11", "a tap is not kept (录音太短)")
-    page = c.page("nb hold on\nkey tab\nwait 300\n")
+    page = c.page("nbkey hold on\nkey tab\nwait 300\n")
     check(any(n.get("key") == "rec.state" for n in page), "G-10 G-11", "the recording sheet shows while held")
 
 
@@ -580,7 +580,7 @@ def accept():
     nodes = c.page("go inbox\nwait 300\n" + tap + tap)
     check(any(n.get("key", "").startswith("inbox.") for n in nodes) and not any(n.get("key") == "feiyu.status" for n in nodes),
           "G-18", "tapped again it closes, the inbox is there as it was")
-    out = c.run("go inbox\nwait 300\nnb hold on\nkey tab\nwait 1200\nnb hold off\nwait 400\nread /sys/page\n")
+    out = c.run("go inbox\nwait 300\nnbkey hold on\nkey tab\nwait 1200\nnbkey hold off\nwait 400\nread /sys/page\n")
     check('"feiyu.status"' in out and "NB rec done" in out, "G-18", "held, it records; let go, her page shows what she does")
     check("NB rec dropped" in c.run(DATE + "go inbox\nwait 300\n" + tap) and "录音太短" not in c.run("nb status\n"), "G-18", "a tap is not a recording and says nothing")
     # portrait: the arrows turn with the screen (left edge down: , is down, / up, ; left, . right)
@@ -636,11 +636,11 @@ def s_settings():
 def s_wake():
     # the screen off (config sleep): G0 wakes it and records at once; a recording keeps it on (D34)
     c = Card("wake")
-    out = c.run("set sleep 30s\nwait 31000\nread /sys/status\nnb g0 down\nwait 300\nread /sys/status\nnb g0 up\nwait 500\n")
+    out = c.run("set sleep 30s\nwait 31000\nread /sys/status\nnbkey g0 down\nwait 300\nread /sys/status\nnbkey g0 up\nwait 500\n")
     st = re.findall(r"screen (on|off)", out)
     check(st[:1] == ["off"], "G-11", "the screen goes off after the sleep time", str(st))
     check(st[1:2] == ["on"] and "NB rec start" in out, "G-11", "G0 pressed while it is off: the screen on and recording", str(st))
-    out = c.run("set sleep 30s\nnb g0 down\nwait 31000\nread /sys/status\nnb g0 up\nwait 500\n")
+    out = c.run("set sleep 30s\nnbkey g0 down\nwait 31000\nread /sys/status\nnbkey g0 up\nwait 500\n")
     st = re.findall(r"screen (on|off)", out)
     check(st[:1] == ["on"], "G-11", "a recording longer than the sleep time keeps the screen on", str(st))
 

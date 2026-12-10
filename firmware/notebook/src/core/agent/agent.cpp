@@ -1095,7 +1095,7 @@ void answerOnce(const char *question, bool again) {
     st.round = 0;
     st.work = 0;
     st.heapMin = -1;
-    Arena &arena = mem::arena(mem::AGENT);
+    Arena &arena = mem::arena(mem::TURN);
     arena.reset();
     Mem *m = static_cast<Mem *>(arena.alloc(sizeof(Mem)));
     bool out = false;
@@ -1349,7 +1349,6 @@ namespace {
 // work page's context), so it waits here; one at a time
 char asked[400];
 std::atomic<bool> queued{false};
-bool held = false;   // asked while a game had the agent block (D98): starts when it comes back
 
 void job(const char *) {
     answer(asked);
@@ -1372,11 +1371,6 @@ void onEvent(const Event &e, void *) {
     if (a.whereHook) a.whereHook(a, at, sizeof at);
     if (!text::format(asked, sizeof asked, "[page=%s base=%s%s%s] %s", a.route(), a.baseRoute(), at[0] ? " at=" : "", at, a.lastAsk))
         snprintf(asked, sizeof asked, "[page=%s base=%s] %s", a.route(), a.baseRoute(), a.lastAsk);
-    if (mem::away(mem::AGENT)) {   // a game is played on her block: the question waits for it
-        held = true;
-        app().bus.publish(Ev::AgentSay, "游戏借用了我的内存，退出游戏后我就开始。");
-        return;
-    }
     queued = true;
     if (!tasks::feiyu(job, "")) {
         queued = false;
@@ -1419,16 +1413,10 @@ bool waitingForNet() { return offlineWaiting; }
 void forgetOffline() { offlineWaiting = false; }
 
 void retryOffline() {
-    if (!offlineWaiting || queued || working || held || mem::away(mem::AGENT)) return;
+    if (!offlineWaiting || queued || working) return;
     queued = true;
     if (!tasks::feiyu(againJob, "")) queued = false;
 }
 
-void released() {
-    if (!held || mem::away(mem::AGENT) || queued || working) return;
-    held = false;
-    queued = true;
-    if (!tasks::feiyu(job, "")) queued = false;
-}
 
 }  // namespace fy::agent

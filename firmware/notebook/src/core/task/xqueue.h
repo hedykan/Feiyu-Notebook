@@ -45,6 +45,17 @@ public:
         return true;
     }
 
+    // the first item, only if it is one pred accepts (a job that may run inside another, tasks.cpp)
+    template <typename P>
+    bool popIf(T &out, P pred) {
+        os::Lock g(m_);
+        if (!count_ || !pred(items_[head_])) return false;
+        out = items_[head_];
+        head_ = (head_ + 1) % N;
+        count_--;
+        return true;
+    }
+
     // wait up to timeoutMs (os::FOREVER) for an item
     bool pop(T &out, uint32_t timeoutMs) {
         for (;;) {

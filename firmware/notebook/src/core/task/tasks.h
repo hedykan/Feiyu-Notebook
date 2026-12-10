@@ -37,6 +37,9 @@ bool storageWait(void (*fn)(void *ctx), void *ctx);
 // writes 4 KB every 128 ms and has only 256 ms of buffer; behind a page's 1.5 s listing it lost audio
 // and showed 0.0 s). It still waits for the job running then
 void storageFirst();
+// from a long storage job, between its steps (when it holds no file open): the first task's jobs
+// waiting now run here, so a recording's writes wait for a step, not for the whole job (docs/11)
+void storageService();
 bool onStorage();                               // called from the storage task
 bool onFeiyu();                                 // called from the feiyu task
 int pending();

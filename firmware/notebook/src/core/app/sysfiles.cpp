@@ -196,7 +196,7 @@ bool genStatus(fs::TextOut &out, const char *query, char *why, int cap) {
             fullscreen() ? "on" : "off");
     {   // the frame buffer as this boot has it, and what the setting makes it at the next (D144)
         Screen &fb = a.screen();
-        const char *next = hal::keepGet(SCREEN_KEY, 0) ? "indexed" : "rgb565";
+        const char *next = hal::keepGet(SCREEN_KEY, 1) ? "indexed" : "rgb565";
         if (fb.indexed()) {
             Screen::Stats st = fb.stats();
             out.fmt("framebuf mode=indexed bytes=%u saved=%u colours=%d/%d peak=%d sweeps=%u misses=%u next=%s\n", (unsigned)fb.bytes(),

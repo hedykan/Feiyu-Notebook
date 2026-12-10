@@ -7,6 +7,7 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include <driver/i2s_std.h>
 
 #include "../gfx/gfx.h"
 #include "../version.h"
@@ -23,7 +24,7 @@ static_assert(lgfx::swap565(0xff, 0x6b, 0x7d) == rgb(0xff6b7d), "frame byte orde
 
 static os::Mutex consoleM;   // lines from different tasks never interleave
 static bool radioOn_ = false;
-static void micPrime();   // below, with the microphone
+static void micSetup();   // below, with the microphone
 
 void begin() {
     Serial.begin(115200);
@@ -33,7 +34,7 @@ void begin() {
     enableLoopWDT();   // the front task's watchdog (D39): a front loop stuck for 5 s reboots, reset=task_wdt
     auto cfg = M5.config();
     M5Cardputer.begin(cfg, true);
-    micPrime();
+    micSetup();   // before anything else takes memory: its DMA buffers and task stay (docs/11)
     M5Cardputer.Display.setRotation(1);
     // the panel's SPI at 80 MHz (D122): a full frame 13.3 -> 6.8 ms, so a scrolling game's
     // frame is torn half as long (the panel's tearing signal is not wired). The clock is 80 MHz / n:
@@ -248,7 +249,6 @@ int heapLargest() { return (int)heap_caps_get_largest_free_block(MALLOC_CAP_INTE
 int heapMinFree() { return (int)ESP.getMinFreeHeap(); }
 
 void *allocRegion(size_t bytes) { return heap_caps_aligned_alloc(8, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
-void freeRegion(void *block) { heap_caps_free(block); }
 
 // Wi-Fi with at most RX_BUFS dynamic receive buffers (D90). Arduino starts it with 32, and a reply
 // streamed in small pieces (the model's SSE) fills one 1.7 KB buffer for each segment of a hundred
@@ -335,40 +335,159 @@ bool accel(float &x, float &y, float &z) {
 void setBrightness(int level) { M5Cardputer.Display.setBrightness((uint8_t)(level < 0 ? 0 : level > 255 ? 255 : level)); }
 void setVolume(int level) { M5Cardputer.Speaker.setVolume((uint8_t)(level < 0 ? 0 : level > 255 ? 255 : level)); }
 
-static uint32_t micRate = 16000;
-// M5Unified remembers the rate it last restarted the microphone at (_rec_sample_rate), 0 until it has:
-// so the first record() after boot found 0 != the rate and ended and began the microphone again, with
-// the heap at 12 KB once Wi-Fi was up; its reading then never started and the recording stood at 0.0 s,
-// the first one after each boot (D48, 12-10). Once at boot, the heap whole, it is begun and restarted
-// at the rate the notebook records at, and ended: later begins find the rate and restart nothing
-static void micPrime() {
-    if (M5Cardputer.Speaker.isEnabled()) M5Cardputer.Speaker.end();   // they share the I2S bus
-    if (M5Cardputer.Mic.begin()) M5Cardputer.Mic.record((int16_t *)nullptr, 0, micRate);
-    M5Cardputer.Mic.end();
+// The microphone (docs/11, D49): our own I2S reader in place of M5Unified's Mic. M5's begin made the
+// I2S channel, its DMA buffers and a reading task at every recording, from the heap: once Wi-Fi was
+// up (~11 KB free, 7.6 KB the largest piece) that failed or half-worked, and the recording stood at
+// 0.0 s (D48, 12-10). Here all of it is made once at boot, before the radio, and never freed: a
+// recording only enables the channel and powers the codec. A read that times out marks it dead
+// (micBusy keeps saying the buffers are not full, and the recorder gives up after 1 s); micEnd never
+// waits more than a read.
+// The ADV's microphone goes through the ES8311 codec (I2C 0x18): powered here with the registers
+// M5Unified's ADV callback writes. Its I2S: port 0, master, BCK 41, WS 43, DIN 46, Philips 16-bit
+// slots, stereo frames read and one slot taken (MIC_SLOT). The samples get what M5's task did to
+// them (over_sampling 1, magnification 16): the DC offset taken out, times 8.
+namespace {
+constexpr uint32_t MIC_RATE = 16000;
+constexpr int MIC_SLOT = 1;         // the right slot (M5's input_only_right); MIC rms= in the log shows both
+constexpr int MIC_FRAMES = 256;     // a DMA buffer and a read: 16 ms
+constexpr int MIC_DMA = 4;
+// the codec's start: its output swings and dies away over ~250 ms after it is powered (measured 12-10:
+// peaks 32768 1632 656 288 120, then the floor ~50, in 50 ms steps); nothing of that reaches a buffer
+constexpr uint32_t MIC_SETTLE = MIC_RATE / 4;
+constexpr uint8_t ES8311 = 0x18;
+constexpr uint32_t MIC_STACK = 3072;
+i2s_chan_handle_t micRx = nullptr;
+StaticTask_t micTcb;
+StackType_t micStackMem[MIC_STACK / sizeof(StackType_t)];
+TaskHandle_t micTask = nullptr;
+int16_t micRaw[MIC_FRAMES * 2];
+struct MicSlot {
+    int16_t *buf;
+    size_t n, at;
+};
+portMUX_TYPE micLock = portMUX_INITIALIZER_UNLOCKED;
+MicSlot micSlots[MIC_QUEUE];
+volatile int micHead = 0, micCount = 0;   // slots queued (micCount) from micHead on
+volatile bool micOn = false, micDead = false;
+int32_t micOffset = 0;
+uint64_t micSq[2];
+int64_t micSum[2];
+uint32_t micOut;
+uint32_t micN = 0, micTimeouts = 0, micDropped = 0;   // dropped: samples with no buffer queued (the recorder late)
+
+void codec(bool on) {
+    static const uint8_t ON[][2] = {{0x00, 0x80}, {0x01, 0xBA}, {0x02, 0x18}, {0x0D, 0x01},
+                                    {0x0E, 0x02}, {0x14, 0x10}, {0x17, 0xBF}, {0x1C, 0x6A}};
+    static const uint8_t OFF[][2] = {{0x0D, 0xFC}, {0x0E, 0x6A}, {0x00, 0x00}};
+    const uint8_t(*r)[2] = on ? ON : OFF;
+    int n = on ? sizeof ON / sizeof ON[0] : sizeof OFF / sizeof OFF[0];
+    for (int i = 0; i < n; ++i)
+        for (int t = 0; t < 3 && !M5.In_I2C.writeRegister8(ES8311, r[i][0], r[i][1], 100000); ++t) delay(1);
 }
-// M5Unified's Mic.begin() does not look at whether its reading task was made: with no block left for
-// the task's stack (~2.7 KB) it says yes, the task never runs, and the second record() waits forever
-// for a slot only that task frees (2026-12-10: a recording stuck at 0.0 s, the heap at 12 KB with
-// Wi-Fi up). So the task is looked for, and without it the microphone is ended again: a recording
-// that fails says so, and the I2S driver's buffers go back to the heap
+
+void micRun(void *) {
+    for (;;) {
+        if (!micOn) {
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;
+        }
+        size_t got = 0;
+        if (i2s_channel_read(micRx, micRaw, sizeof micRaw, &got, 100) != ESP_OK || !got) {
+            micTimeouts++;
+            micDead = true;   // the recorder sees nothing filled and stops
+            continue;
+        }
+        int frames = (int)(got / 4);
+        for (int f = 0; f < frames; f += 2) {
+            // M5's task, a pair of samples at a time: the zero level follows the signal slowly
+            int32_t v0 = micRaw[f * 2 + MIC_SLOT], v1 = f + 1 < frames ? micRaw[(f + 1) * 2 + MIC_SLOT] : v0;
+            micSq[0] += (int64_t)micRaw[f * 2] * micRaw[f * 2], micSq[1] += (int64_t)micRaw[f * 2 + 1] * micRaw[f * 2 + 1];
+            micSum[0] += micRaw[f * 2], micSum[1] += micRaw[f * 2 + 1];
+            micN++;
+            int32_t tmp = (v0 + v1) << 3;
+            micOffset -= (tmp + micOffset + 16) >> 5;
+            int32_t off = (micOffset + 8) >> 4;
+            int32_t out[2] = {(v0 + off) * 8, (v1 + off) * 8};
+            for (int k = 0; k < 2 && f + k < frames; ++k) {
+                int32_t o = out[k] > 32767 ? 32767 : out[k] < -32768 ? -32768 : out[k];
+                if (micOut++ < MIC_SETTLE) continue;   // settling (the zero level follows meanwhile)
+                portENTER_CRITICAL(&micLock);
+                if (micCount) {
+                    MicSlot &sl = micSlots[micHead];
+                    sl.buf[sl.at++] = (int16_t)o;
+                    if (sl.at >= sl.n) micHead = (micHead + 1) % MIC_QUEUE, micCount--;
+                } else
+                    micDropped++;
+                portEXIT_CRITICAL(&micLock);
+            }
+        }
+    }
+}
+}  // namespace
+
+static void micSetup() {
+    if (M5Cardputer.Speaker.isEnabled()) M5Cardputer.Speaker.end();   // they share the I2S pins; it never plays
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    cc.dma_desc_num = MIC_DMA, cc.dma_frame_num = MIC_FRAMES;
+    i2s_std_config_t sc = {};
+    sc.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(MIC_RATE);
+    sc.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    sc.gpio_cfg.mclk = I2S_GPIO_UNUSED, sc.gpio_cfg.bclk = GPIO_NUM_41, sc.gpio_cfg.ws = GPIO_NUM_43;
+    sc.gpio_cfg.dout = I2S_GPIO_UNUSED, sc.gpio_cfg.din = GPIO_NUM_46;
+    esp_err_t e = i2s_new_channel(&cc, nullptr, &micRx);
+    if (e == ESP_OK) e = i2s_channel_init_std_mode(micRx, &sc);
+    if (e != ESP_OK) {
+        if (micRx) i2s_del_channel(micRx), micRx = nullptr;
+        char l[48];
+        snprintf(l, sizeof l, "ERR MIC setup failed err=%d", (int)e);
+        writeLine(l);
+        return;
+    }
+    micTask = xTaskCreateStaticPinnedToCore(micRun, "mic", MIC_STACK / sizeof(StackType_t), nullptr, 3, micStackMem, &micTcb, 1);
+}
+
 bool micBegin(uint32_t rate) {
-    if (M5Cardputer.Speaker.isEnabled()) M5Cardputer.Speaker.end();   // they share the I2S bus
-    micRate = rate;
-    // its reading task on core 1 with the front task (priority 1, below it), off core 0's Wi-Fi and the
-    // feiyu task (D48); callers begin it from core 1 too: the I2S interrupt is set up there
-    auto cfg = M5Cardputer.Mic.config();
-    cfg.task_pinned_core = 1;
-    M5Cardputer.Mic.config(cfg);
-    const int before = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), largest = heapLargest();
-    bool ok = M5Cardputer.Mic.begin() && xTaskGetHandle("mic_task");
-    logs::put(logs::OUT, "MIC begin ok=%d took=%d free=%d largest=%d", (int)ok,
-              before - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), before, largest);
-    if (!ok) M5Cardputer.Mic.end();
+    if (!micRx || !micTask || rate != MIC_RATE) return false;
+    codec(true);
+    portENTER_CRITICAL(&micLock);
+    micHead = 0, micCount = 0;
+    portEXIT_CRITICAL(&micLock);
+    micOffset = 0, micSq[0] = micSq[1] = 0, micSum[0] = micSum[1] = 0, micOut = 0, micDropped = 0, micN = 0, micDead = false;
+    if (i2s_channel_enable(micRx) != ESP_OK) {
+        codec(false);
+        return false;
+    }
+    micOn = true;
+    xTaskNotifyGive(micTask);
+    return true;
+}
+bool micQueue(int16_t *buf, size_t n) {
+    if (!micOn || !n) return false;
+    bool ok = false;
+    portENTER_CRITICAL(&micLock);
+    if (micCount < MIC_QUEUE) micSlots[(micHead + micCount) % MIC_QUEUE] = {buf, n, 0}, micCount++, ok = true;
+    portEXIT_CRITICAL(&micLock);
     return ok;
 }
-bool micQueue(int16_t *buf, size_t n) { return M5Cardputer.Mic.record(buf, n, micRate); }
-int micBusy() { return (int)M5Cardputer.Mic.isRecording(); }
-void micEnd() { M5Cardputer.Mic.end(); }
+int micBusy() { return micCount; }
+void micEnd() {
+    if (!micOn) return;
+    micOn = false;
+    os::sleepMs(120);   // a read under way ends (it waits at most 100 ms)
+    i2s_channel_disable(micRx);
+    codec(false);
+    portENTER_CRITICAL(&micLock);
+    micCount = 0;
+    portEXIT_CRITICAL(&micLock);
+    uint32_t n = micN ? micN : 1;
+    // each slot's level as the codec gives it (before the gain): its zero (mean) and its sound (ac)
+    double m0 = (double)micSum[0] / n, m1 = (double)micSum[1] / n;
+    double a0 = (double)micSq[0] / n - m0 * m0, a1 = (double)micSq[1] / n - m1 * m1;
+    char l[140];
+    snprintf(l, sizeof l, "MIC end frames=%u dropped=%u mean=%d/%d ac=%d/%d timeouts=%u dead=%d", (unsigned)micN * 2, (unsigned)micDropped,
+             (int)m0, (int)m1, (int)sqrt(a0 > 0 ? a0 : 0), (int)sqrt(a1 > 0 ? a1 : 0), (unsigned)micTimeouts, (int)micDead);
+    writeLine(l);
+}
 
 // The card sits on SPI2 (the default Arduino SPI object); the display keeps SPI3 with its
 // transaction open, and the card on SPI3 hangs in SPIClass::begin (FOUNDATION 10.1).
