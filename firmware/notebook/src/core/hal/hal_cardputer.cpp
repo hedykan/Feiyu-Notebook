@@ -249,6 +249,8 @@ int heapLargest() { return (int)heap_caps_get_largest_free_block(MALLOC_CAP_INTE
 int heapMinFree() { return (int)ESP.getMinFreeHeap(); }
 
 void *allocRegion(size_t bytes) { return heap_caps_aligned_alloc(8, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+void freeRegion(void *p) { heap_caps_free(p); }
+void restart() { ESP.restart(); }
 
 // Wi-Fi with at most RX_BUFS dynamic receive buffers (D90). Arduino starts it with 32, and a reply
 // streamed in small pieces (the model's SSE) fills one 1.7 KB buffer for each segment of a hundred
@@ -263,8 +265,13 @@ void wifiInit() {
     cfg.dynamic_tx_buf_num = 32;
     cfg.tx_buf_type = 1;
     cfg.cache_tx_buf_num = 4;
-    cfg.static_rx_buf_num = 4;
+    // the least the driver keeps for itself (D56, measured: the radio took 48.0 KB, now 44.5): 2
+    // fixed receive buffers (the least it takes) and no A-MPDU aggregation (its reorder and
+    // block-ack buffers; the notebook's requests are small)
+    cfg.static_rx_buf_num = 2;
     cfg.dynamic_rx_buf_num = RX_BUFS;
+    cfg.ampdu_rx_enable = 0, cfg.rx_ba_win = 0;
+    cfg.ampdu_tx_enable = 0;
     esp_wifi_init(&cfg);
 }
 

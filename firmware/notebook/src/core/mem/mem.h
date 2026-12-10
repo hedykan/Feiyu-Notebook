@@ -48,6 +48,14 @@ bool ready();
 Region region(Id id);            // a snapshot, used/peak current
 void *block(Id id);              // a BLOCK region's buffer (nullptr if it did not fit)
 Arena &arena(Id id);             // an ARENA region's heap
+// An ARENA region lent to the heap and taken back (D56): the phone setup's hotspot needs more than
+// the heap has once Wi-Fi is up, while TLS is idle (no connection open: hal::tlsRegion(false) first).
+// reclaim takes it back in up to Arena::MAX_POOLS pieces, the largest first (the first at least
+// RECLAIM_FIRST: a TLS record buffer and the allocator's table); false: not enough room, still lent
+constexpr uint32_t RECLAIM_FIRST = 18 * 1024u, RECLAIM_PIECE = 512;
+bool lend(Id id);                // false: not an arena, not carved, or something is allocated in it
+bool reclaim(Id id);
+bool lent(Id id);
 void report(Id id, uint32_t used);   // a reserve's or a block's owner tells what it holds now
 
 enum Stage : uint8_t { BOOT_HAL, BOOT_REGIONS, BOOT_TASKS, BOOT_STAGES };

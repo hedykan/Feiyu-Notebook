@@ -34,6 +34,7 @@ namespace {
 TaskHandle_t owner = nullptr;
 portMUX_TYPE tlsLock = portMUX_INITIALIZER_UNLOCKED;
 uint32_t conns = 0, heapFallbacks = 0;
+bool regionOn = true;   // false while the TLS region is lent (D56): everything goes to the heap
 
 void *tlsCalloc(size_t n, size_t size) {
     if (size && n > SIZE_MAX / size) return nullptr;
@@ -41,7 +42,7 @@ void *tlsCalloc(size_t n, size_t size) {
     void *p = nullptr;
     if (owner == xTaskGetCurrentTaskHandle() && bytes < mem::TLS_BYTES) {
         portENTER_CRITICAL(&tlsLock);
-        p = mem::arena(mem::TLS).alloc((uint32_t)bytes);
+        if (regionOn) p = mem::arena(mem::TLS).alloc((uint32_t)bytes);
         if (!p) heapFallbacks++;
         portEXIT_CRITICAL(&tlsLock);
         if (p) return memset(p, 0, bytes);
@@ -54,7 +55,7 @@ void tlsFree(void *p) {
     bool mine = false;
     portENTER_CRITICAL(&tlsLock);
     Arena &a = mem::arena(mem::TLS);
-    if (a.owns(p)) a.free(p), mine = true;
+    if (regionOn && a.owns(p)) a.free(p), mine = true;
     portEXIT_CRITICAL(&tlsLock);
     if (!mine) heap_caps_free(p);
 }
@@ -141,6 +142,11 @@ void netBegin() { net::setConnFactory(make); }
 
 bool wifiConnected() { return WiFi.status() == WL_CONNECTED; }
 
+void tlsRegion(bool on) {
+    portENTER_CRITICAL(&tlsLock);
+    regionOn = on;
+    portEXIT_CRITICAL(&tlsLock);
+}
 void tlsStats(uint32_t &connections, uint32_t &fallbacks) { connections = conns, fallbacks = heapFallbacks; }
 
 bool wifiConnect(const char *ssid, const char *pass, uint32_t timeoutMs, char *why, int cap, int channel, const uint8_t *bssid) {

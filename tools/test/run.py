@@ -677,6 +677,9 @@ def s_settings():
     check(label(out, "phone.join").startswith("WIFI:T:WPA;S:FEIYU-") and "192.168.4.1" in label(out, "phone.url"), "G-21",
           "the phone page shows the hotspot's code and the page's address", label(out, "phone.join")[:40])
     check('"lang":"zh"' in out and "DeepSeek（整理、对话、搜索）" in out and "PixelLab" not in out, "G-21 G-20", "the phone page asks for the notebook's two keys, in its language")
+    out = c.run(phone + "read /sys/page\nkey up\nwait 200\nread /sys/page\nphone stop\nwait 500\n")
+    codes = re.findall(r'"key":"phone.code","role":"\w+","label":"(\w+)"', out)
+    check(len(codes) >= 2 and codes[0] == "join" and codes[-1] == "page", "G-21", "one code at a time: the hotspot's first, ;. turns to the page's (D56)", str(codes))
     out = c.run(phone + "key back\nwait 600\nphone status\nread /sys/page\n")
     check("PHONE state=on" not in out and route(out) == "settings", "G-21", "` closes the hotspot, back to settings", route(out))
     out = c.run(phone + "key fn+m\nwait 600\nphone status\n")

@@ -1532,36 +1532,60 @@ public:
 };
 
 // ------------------------------------------------------------------ the phone setup (D31): the core's hotspot
-// and page (core/net/setup.h), shown as two QR codes: join the hotspot, then open the page. The
-// hotspot closes when this page is left (nb.cpp) or the phone says done; then Wi-Fi is joined.
+// and page (core/net/setup.h). One code at a time, as FeiyuOS (D56): the hotspot's first; once a phone
+// has joined, the page's (most phones open it by themselves: the hotspot answers their connectivity
+// check with the page). ;. turns to the other one. The hotspot closes when this page is left
+// (nb.cpp) or the phone says done; then Wi-Fi is joined.
 class PhonePage : public Page {
+    enum : uint8_t { A_SWAP = 1 };   // ;. the other code
+
 public:
     const char *route() const override { return ROUTE_PHONE; }
     bool animated() const override { return true; }   // phones join, the state moves
     void enter(App &) override {
+        showUrl = false, seen = 0;
         if (setup::state() == setup::State::Off || setup::state() == setup::State::Failed) setup::start();
     }
-    static const char *stateText() {
+    static const char *stateText(bool url) {
         switch (setup::state()) {
         case setup::State::Starting: return tr("正在开热点…", "Opening the hotspot…");
-        case setup::State::On: return tr("用手机扫 1，再扫 2", "Scan 1, then 2");
+        case setup::State::On:
+            return url ? tr("设置页没自动打开？扫这张码，或在浏览器打开下面的地址", "No page yet? Scan this, or open the address below")
+                       : tr("扫码连上热点，手机会自动打开设置页", "Scan to join the hotspot: the page opens by itself");
         case setup::State::Joining: return tr("好了，去连 Wi-Fi", "Done: joining Wi-Fi");
         case setup::State::Failed: return tr("热点开不了，按 ` 返回再试", "No hotspot: ` and try again");
         default: return tr("热点已关", "Hotspot off");
         }
     }
-    void build(App &, NodeList &n) override {
+    void build(App &a, NodeList &n) override {
         const setup::Shown &s = setup::shown();
-        n.add("phone.state", Role::Status, stateText());
+        if (s.clients > seen && !showUrl) showUrl = true, a.invalidate();   // a phone joined: on to the page's code
+        seen = s.clients;
+        n.add("phone.state", Role::Status, stateText(showUrl));
         if (setup::state() != setup::State::On) return;
         char b[96];
         setup::joinCode(b, sizeof b);
         n.add("phone.join", Role::Text, b);
         setup::pageUrl(b, sizeof b);
         n.add("phone.url", Role::Text, b);
+        n.add("phone.code", Role::Status, showUrl ? "page" : "join");
         snprintf(b, sizeof b, "%s %s", s.ssid, s.pass);
         n.add("phone.hotspot", Role::Text, b);
         if (s.last[0]) n.add("phone.last", Role::Text, s.last);
+    }
+    KeyTable keys(App &) const override {
+        static const KeyBind B[] = {
+            {K_UP, 0, FN_ANY, A_SWAP, ";.", "换二维码", "Other code", KB_BAR},
+            {K_DOWN, 0, FN_ANY, A_SWAP, nullptr, nullptr, nullptr, 0},
+            {K_BACK, 0, FN_NO, 0, "`", "关热点", "Close", KB_BAR},
+        };
+        return {B, 3};
+    }
+    bool act(App &a, int action, const KeyEvent &) override {
+        if (action != A_SWAP || setup::state() != setup::State::On) return false;
+        showUrl = !showUrl;
+        a.invalidate();
+        return true;
     }
     void draw(App &a, Gfx &g, const NodeList &) override {
         g.clear(T.bg);
@@ -1570,41 +1594,48 @@ public:
         const bool on = setup::state() == setup::State::On;
         const bool tall = portrait();
         const int top = BODY_Y + 3, bottom = SAY_Y - 2;
-        char join[96] = "", url[64] = "";
-        if (on) setup::joinCode(join, sizeof join), setup::pageUrl(url, sizeof url);
+        char code[96] = "", url[64] = "";
+        if (on) {
+            setup::pageUrl(url, sizeof url);
+            if (showUrl) snprintf(code, sizeof code, "%s", url);
+            else setup::joinCode(code, sizeof code);
+        }
+        const char *step = showUrl ? tr("2. 打开设置页", "2. Open the page") : tr("1. 连热点", "1. Join the hotspot");
         int side, tx, ty;
-        if (tall) {   // the two codes one above the other, the words below
-            side = (bottom - top - 2 * 11 - 40) / 2;   // modules of 2 px (a smaller Wi-Fi code drops to 1 px: too small to scan)
-            if (side > W - 40) side = W - 40;
+        if (tall) {   // the code on top, the words below
+            side = W - 40;
+            if (side > (bottom - top) / 2) side = (bottom - top) / 2;
             int x = (W - side) / 2;
-            if (on) qr(g, join, x, top, side), qr(g, url, x, top + side + 11, side);
-            g.text(FONT8, tr("1. 连热点", "1. Join the hotspot"), W / 2, top + side + 1, T.dim, AL_C);
-            g.text(FONT8, tr("2. 打开设置网页", "2. Open the page"), W / 2, top + 2 * side + 12, T.dim, AL_C);
-            tx = 6, ty = top + 2 * side + 24;
-        } else {   // side by side on the left, the words on the right
+            if (on) qr(g, code, x, top, side), g.text(FONT8, step, W / 2, top + side + 1, T.dim, AL_C);
+            tx = 6, ty = top + side + 14;
+        } else {   // the code on the left, the words on the right
             side = bottom - top - 11;
-            if (on) qr(g, join, 4, top, side), qr(g, url, 8 + side, top, side);
-            g.text(FONT8, tr("1. 连热点", "1. Join"), 4 + side / 2, top + side + 1, T.dim, AL_C);
-            g.text(FONT8, tr("2. 打开网页", "2. Open"), 8 + side + side / 2, top + side + 1, T.dim, AL_C);
-            tx = 14 + 2 * side, ty = top;
+            if (on) qr(g, code, 4, top, side), g.text(FONT8, step, 4 + side / 2, top + side + 1, T.dim, AL_C);
+            tx = 12 + side, ty = top;
         }
         const int tw = W - tx - 4;
-        ty += paragraph(g, FONT8, stateText(), tx, ty, tw, 3, setup::state() == setup::State::Failed ? T.warn : T.text, 10) * 10 + 4;
+        ty += paragraph(g, FONT8, stateText(showUrl), tx, ty, tw, 3, setup::state() == setup::State::Failed ? T.warn : T.text, 10) * 10 + 4;
         if (on) {
             char b[64];
-            snprintf(b, sizeof b, "%s %s", tr("热点", "Hotspot"), s.ssid);
-            g.text(FONT8, b, tx, ty, T.dim), ty += 10;
-            snprintf(b, sizeof b, "%s %s", tr("密码", "Password"), s.pass);
-            g.text(FONT8, b, tx, ty, T.dim), ty += 10;
-            if (!tall) {   // portrait has no room for it under the two codes
-                snprintf(b, sizeof b, "%s %d", tr("已连手机", "Phones"), s.clients);
+            if (showUrl) {
+                g.text(FONT8, url, tx, ty, T.hi, AL_L, tw), ty += 12;
+            } else {   // to join by hand
+                snprintf(b, sizeof b, "%s %s", tr("热点", "Hotspot"), s.ssid);
+                g.text(FONT8, b, tx, ty, T.dim), ty += 10;
+                snprintf(b, sizeof b, "%s %s", tr("密码", "Password"), s.pass);
                 g.text(FONT8, b, tx, ty, T.dim), ty += 12;
             }
+            snprintf(b, sizeof b, "%s %d", tr("已连手机", "Phones"), s.clients);
+            g.text(FONT8, b, tx, ty, s.clients ? T.ok : T.dim), ty += 12;
             if (s.last[0]) paragraph(g, FONT8, s.last, tx, ty, tw, 2, T.acc, 10);
         }
         sayLine(g);
-        hints(g, tr("`|关热点", "`|Close"));
+        hints(g, keys(a));
     }
+
+private:
+    bool showUrl = false;
+    int seen = 0;
 };
 
 FeiyuPage feiyuPage;

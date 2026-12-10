@@ -1,3 +1,5 @@
+#include "net.h"
+#include "../mem/mem.h"
 #include "setup.h"
 #include "../limits.h"
 
@@ -175,6 +177,32 @@ void state(hal::WebRes &res) {
     res.body = reply;
 }
 
+// The hotspot's memory (D56): with Wi-Fi up the heap has ~17 KB, the hotspot, its DHCP, DNS and the
+// web server take ~14 KB and a phone's WPA2 handshake more (measured: 3.3 KB left, phones could not
+// join). TLS is idle meanwhile, so its region is lent to the heap: after the scan (the radio's own
+// memory is taken by then, outside it) and the hotspot is up (what it keeps too) until it is closed, then taken back before Wi-Fi
+// is joined. Not taken back (something the setup made still sits in it): the device restarts, once
+// no recording is under way.
+void lendTls() {
+    // no connection open (requests run on this task: none is under way), nothing of TLS in the region
+    if (!net::dropKept() || mem::arena(mem::TLS).used()) return;
+    hal::tlsRegion(false);
+    if (!mem::lend(mem::TLS)) hal::tlsRegion(true);
+}
+
+void reclaimTls() {
+    if (!mem::lent(mem::TLS)) return;
+    if (mem::reclaim(mem::TLS)) {
+        hal::tlsRegion(true);
+        return;
+    }
+    logs::put(logs::ERR, "setup: the TLS region could not be taken back (free %d, largest %d): restarting", hal::freeHeap(),
+              hal::heapLargest());
+    for (int i = 0; i < 600 && hal::micBusy() > 0; ++i) os::sleepMs(100);   // a recording ends first (60 s at most)
+    os::sleepMs(1500);   // the log line reaches the card
+    hal::restart();
+}
+
 void job(const char *) {
     stopAsked = false;
     st = (uint8_t)State::Starting;
@@ -183,9 +211,16 @@ void job(const char *) {
     snprintf(sh.ssid, sizeof sh.ssid, "FEIYU-%04X", hal::chipTail());
     snprintf(sh.pass, sizeof sh.pass, "%08u", (unsigned)(hal::random32() % 100000000u));
     sh.clients = 0, sh.last[0] = 0;
-    if (!hal::apStart(sh.ssid, sh.pass, sh.ip, sizeof sh.ip) || !hal::webStart(handle, nullptr)) {
+    // the hotspot first, then the lend: what it keeps while it is up (its interface, its DHCP) is
+    // made outside the region, so the region comes back whole once the rest is closed
+    bool up = hal::apStart(sh.ssid, sh.pass, sh.ip, sizeof sh.ip);
+    if (up) lendTls();
+    if (!up || !hal::webStart(handle, nullptr)) {
         st = (uint8_t)State::Failed;
         memset(sh.pass, 0, sizeof sh.pass);
+        hal::webStop();
+        hal::apStop();
+        reclaimTls();
         logs::put(logs::ERR, "setup: the hotspot did not start");
         app().invalidate();
         return;
@@ -202,6 +237,7 @@ void job(const char *) {
     }
     hal::webStop();
     hal::apStop();
+    reclaimTls();
     memset(sh.pass, 0, sizeof sh.pass);
     st = (uint8_t)State::Joining;
     app().invalidate();
