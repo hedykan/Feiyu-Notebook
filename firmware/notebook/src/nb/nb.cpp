@@ -24,6 +24,7 @@
 #include "../core/fs/fs.h"
 #include "../core/net/setup.h"
 #include "worker.h"
+#include "guide.h"
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -33,7 +34,7 @@ namespace fy::nb {
 
 namespace {
 
-std::atomic<bool> testHold{false}, testG0{false};   // the desktop has neither key held: nb hold / nb g0
+std::atomic<bool> testHold{false}, testG0{false};   // the desktop has neither key held: nbkey hold / nbkey g0
 bool g0Was = false;
 
 bool g0Down() {
@@ -204,8 +205,6 @@ Res doNb(Call &c) {
     if (taken) return hr;
     if (c.id.who == fs::Who::Agent) return c.fail("usage", "nb note|drop|find|todos|web|open|show|inbox|retry|cats|addcat（其余是测试用的）");
     // the ones that need no card, on whatever task the console is
-    if (!strcmp(op, "hold")) return testHold = !strcmp(rest, "on"), c.ok("hold=%d", (int)testHold);
-    if (!strcmp(op, "g0")) return testG0 = !strcmp(rest, "down"), c.ok("g0=%d", (int)testG0);
     if (!strcmp(op, "piece")) return rec::setPieceMs((uint32_t)atoi(rest)), c.ok("piece_ms=%u", (unsigned)rec::pieceMs());
     if (!strcmp(op, "run")) return worker::kick(), c.ok("kicked");
     if (!strcmp(op, "tilt")) {   // nb tilt <right> <top> (g) | off | (nothing: what is read)
@@ -264,8 +263,18 @@ Res doNb(Call &c) {
     return c.fail("usage", "nb status|list|inject <wav...>|type <text>|hold on|off|g0 down|up|fake ...|piece <ms>|date <time>|run|tilt <右> <上>|off");
 }
 
-const Arg A_NB[] = {{"op", Kind::Word, false, "note drop find web open show inbox retry cats addcat；测试用：status list inject type hold g0 fake piece date run tilt"},
+const Arg A_NB[] = {{"op", Kind::Word, false, "note drop find web open show inbox retry cats addcat；测试用：status list inject type fake piece date run tilt"},
                     {"rest", Kind::Line, true, "the rest of the line"}};
+// the talk keys by hand (tests, the device's console too): on the front task, at once, not queued
+// behind the feiyu task's network wait like nb's commands (D50: on the device the two arrived together)
+Res doKey(Call &c) {
+    const char *op = c.arg(0), *v = c.arg(1);
+    if (!strcmp(op, "hold")) return testHold = !strcmp(v, "on"), c.ok("hold=%d", (int)testHold);
+    if (!strcmp(op, "g0")) return testG0 = !strcmp(v, "down"), c.ok("g0=%d", (int)testG0);
+    return c.fail("usage", "nbkey hold on|off | nbkey g0 down|up");
+}
+const cmd::Arg A_KEY[] = {{"key", cmd::Kind::Word, false, "hold（说话键）或 g0（侧键）"}, {"state", cmd::Kind::Word, false, "on|off 或 down|up"}};
+
 const cmd::Cmd CMDS[] = {
     {"nb", A_NB, 2, cmd::HUMAN | cmd::AGENT, Cat::System, cmd::F_FEIYU, "肥鱼笔记本：记、找、打开笔记，收件箱（肥鱼的工具）",
      "nb note <条目>：把这条记下来（写日志、整理成笔记）。nb drop <条目>：这句不是笔记，不记。nb find <词…>：按标题 / 分类 / 开头找笔记。nb todos：没打钩的待办，每行「日期｜内容｜笔记路径」。nb web <搜索词>：联网搜索，每行一条「标题｜网址｜摘要」。"
@@ -273,10 +282,12 @@ const cmd::Cmd CMDS[] = {
      "nb retry <条目>：失败的再整理。nb cats / nb addcat <名字>：分类表。"
      "nb status：录音、后台、肥鱼最后说的话。nb list：收件箱每条一行 NB entry ...。"
      "nb inject <wav...>：卡上的 16 kHz 单声道 WAV 首尾相接，当成一次录音放进收件箱（D10）。nb type <文字>：打字记一条。"
-     "测试用：nb hold on|off 模拟按住说话键；nb g0 down|up 模拟侧键；nb fake asr <文字> / llm <卡上文件> / clear 用写好的回复代替网络；"
+     "测试用：nb fake asr <文字> / llm <卡上文件> / clear 用写好的回复代替网络；"
      "nb piece <毫秒> 改分段长度；nb date YYYY-MM-DD HH:MM:SS 设时钟；nb run 立刻跑一轮后台；nb tilt <右> <上> 模拟重力（g），off 用真的，不带参数看读数。"
      "后台打印 NB rec / asr / logged / organized / retry / failed 行。",
      "nb find 妈妈 电话\nnb web 上海 今天 天气\nnb note 12\nnb open 笔记/待办/给妈妈打电话.md\nnb status\nnb inject /tmp/a.wav /tmp/b.wav", doNb},
+    {"nbkey", A_KEY, 2, cmd::HUMAN, Cat::Debug, cmd::F_FRONT, "模拟说话键、侧键（测试用）",
+     "nbkey hold on|off 模拟按住 / 松开说话键；nbkey g0 down|up 模拟侧键。在前台任务上立刻生效。", "nbkey hold on\nnbkey g0 down", doKey},
 };
 
 }  // namespace
@@ -286,6 +297,7 @@ void registerNotebook() {
     talk::begin();
     registerPages();
     cmd::addTable(CMDS, sizeof CMDS / sizeof CMDS[0]);
+    guide::registerCommands();
 }
 
 void afterBegin() {

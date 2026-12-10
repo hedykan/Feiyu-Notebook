@@ -308,12 +308,12 @@ def s_pieces():
 
 def s_keys_record():
     c = Card("record")
-    c.run(DATE + "nb g0 down\nwait 1500\nnb g0 up\nawait nb\nnb hold on\nkey tab\nwait 1200\nnb hold off\nawait nb\nkey tab\nawait nb\n")
+    c.run(DATE + "nbkey g0 down\nwait 1500\nnbkey g0 up\nawait nb\nnbkey hold on\nkey tab\nwait 1200\nnbkey hold off\nawait nb\nkey tab\nawait nb\n")
     out = c.out
     e = c.entries()
     check(len(e) == 2 and all(x["state"] == "a" and int(x["ms"]) >= 900 for x in e.values()), "G-11", "holding G0 or Tab records; letting go keeps it", str(e))
     check("NB rec dropped" in out, "G-11", "a tap is not kept (录音太短)")
-    page = c.page("nb hold on\nkey tab\nwait 300\n")
+    page = c.page("nbkey hold on\nkey tab\nwait 300\n")
     check(any(n.get("key") == "rec.state" for n in page), "G-10 G-11", "the recording sheet shows while held")
 
 
@@ -382,6 +382,60 @@ def s_her_note():
     home = [n.get("label", "") for n in c.page("wait 300\ngo feiyu\nwait 300\n") if n.get("key", "").startswith("feiyu.")]
     check(any(x in home for x in ("你：明天买牛奶", "你（语音）：明天买牛奶")) and not any("条目=" in x for x in home) and any(x.startswith("肥鱼：记下了") for x in home), "G-15 G-10",
           "her page shows what was said (without the entry's head) and her reply", str(home))
+
+
+def s_guide():
+    # what is not set up shows on the home page's line (D53), until it is; sys help / check / set
+    c = Card("guide")
+    def status(script=""):
+        nodes = c.page(script + "go home\nwait 300\nwait 300\n")
+        return next((n.get("label", "") for n in nodes if n.get("key") == "today.status"), None)
+    check(status() == "Fn+S 去设置：先连 Wi-Fi、填两个密钥", "G-26", "a new card: the home line says Fn+S, Wi-Fi and the keys", str(status()))
+    c.run('secret set wifi.ssid "测试网络"\nsecret set wifi.password "pw-test-only"\n')
+    check(status() == "Fn+S 去设置：填两个密钥", "G-26", "Wi-Fi saved: the keys are what is left")
+    c.run('secret set deepseek.key "sk-test-only"\n')
+    check(status() == "Fn+S 去设置：缺通义千问密钥（语音转文字）", "G-26", "one key: says which one is missing", str(status()))
+    nodes = c.page("go settings\nwait 300\n")
+    labels = {n.get("key"): n.get("label", "") for n in nodes}
+    check(labels.get("settings.llmkey") == "DeepSeek 密钥：已填" and labels.get("settings.asrkey") == "通义千问密钥：没填", "G-26",
+          "settings shows whether each key is filled", str(labels))
+    out = c.run("wait 300\nsys check\n")
+    check("| DeepSeek 密钥（整理、对话、搜索）：已填" in out and "| 通义千问密钥（语音转文字）：没填" in out and "OK needs-setup" in out, "G-27",
+          "sys check: which keys are filled, and that something is left", out[-500:])
+    check("测试网络" not in out and "sk-test-only" not in out and "pw-test-only" not in out, "G-27", "sys check never gives a network's name or a key")
+    c.run('secret set qwen.key "sk-test-only"\n')
+    st = status()
+    check(st is not None and not st.startswith("Fn+S"), "G-26", "all set: the line is hers again", str(st))
+    out = c.run("sys help\nsys help 密钥\nsys help 二维码\n")
+    check("OK topics=11" in out and "| 密钥：两个密钥是什么、去哪填" in out, "G-27", "sys help lists the topics", out[:400])
+    check("qwen.key" in out and "| （联网）" in out, "G-27", "sys help <topic>, or a word in it", out[-600:])
+    out = c.run("sys set brightness 3\nsys set\nsys set wifi.password x\nsys set qwen.key x\n")
+    check("OK brightness=3" in out and "| brightness=3（0～10）" in out, "G-27", "sys set changes a plain setting and lists them")
+    check(out.count("ERR refused") == 2, "G-27", "Wi-Fi and keys are refused (the person fills them in)", out[-400:])
+    net = her(c, "net", [("sh", "sys check"), "都设置好了。"])
+    out = talk_run(c, net, DATE + "wait 2500\nask 设置好了吗\nawait nb\nwait 500\n")
+    win = c.read("/agent/window.jsonl") or ""
+    check("OK ready" in win, "G-27", "she runs sys check (a front command, from her task)", win[-400:])
+
+
+def s_organise_net():
+    # organising over the (scripted) network (docs/11): the request is sent as it is built, the reply
+    # lands over the words; a 500 first (its body elsewhere), the retry sends the same words again
+    c = Card("organise_net")
+    items = [{"to": "新建", "title": "买猫粮", "category": "待办", "tags": [], "body": "",
+              "todos": [{"text": "买猫粮", "date": "2026-12-09"}], "related": []}]
+    d = os.path.join(c.dir, "net")
+    os.makedirs(d, exist_ok=True)
+    err = json.dumps({"error": {"message": "busy"}}).encode()
+    ok = json.dumps({"choices": [{"message": {"content": json.dumps({"items": items}, ensure_ascii=False)}}]}, ensure_ascii=False).encode()
+    for i, (st, b) in enumerate((("500 Internal Server Error", err), ("200 OK", ok)), 1):
+        with open(os.path.join(d, f"{i}.http"), "wb") as h:
+            h.write(b"HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % (st.encode(), len(b)) + b)
+    out = talk_run(c, d, DATE + "nb type 明天买猫粮，\"两袋\"\nawait nb\n")
+    reqs = re.findall(r"NETREQ \d+ .*", out)
+    check(len(reqs) == 2 and all("length=ok" in q and "json=ok" in q for q in reqs), "G-14", "the request is sent as it is built: its length and JSON are right, twice", str(reqs))
+    e = c.entries().get(1, {})
+    check(e.get("state") == "d" and "笔记/待办/买猫粮.md" in c.vault(), "G-14", "the retry after a 500 organises it (the words were not overwritten)", str(e) + out[-400:])
 
 
 def s_her_open():
@@ -580,7 +634,8 @@ def accept():
     nodes = c.page("go inbox\nwait 300\n" + tap + tap)
     check(any(n.get("key", "").startswith("inbox.") for n in nodes) and not any(n.get("key") == "feiyu.status" for n in nodes),
           "G-18", "tapped again it closes, the inbox is there as it was")
-    out = c.run("go inbox\nwait 300\nnb hold on\nkey tab\nwait 1200\nnb hold off\nwait 400\nread /sys/page\n")
+    # let go, the recording ends its last chunk, closes the microphone and writes it: ~0.45 s on the device
+    out = c.run("go inbox\nwait 300\nnbkey hold on\nkey tab\nwait 1200\nnbkey hold off\nwait 1000\nread /sys/page\n")
     check('"feiyu.status"' in out and "NB rec done" in out, "G-18", "held, it records; let go, her page shows what she does")
     check("NB rec dropped" in c.run(DATE + "go inbox\nwait 300\n" + tap) and "录音太短" not in c.run("nb status\n"), "G-18", "a tap is not a recording and says nothing")
     # portrait: the arrows turn with the screen (left edge down: , is down, / up, ; left, . right)
@@ -636,11 +691,11 @@ def s_settings():
 def s_wake():
     # the screen off (config sleep): G0 wakes it and records at once; a recording keeps it on (D34)
     c = Card("wake")
-    out = c.run("set sleep 30s\nwait 31000\nread /sys/status\nnb g0 down\nwait 300\nread /sys/status\nnb g0 up\nwait 500\n")
+    out = c.run("set sleep 30s\nwait 31000\nread /sys/status\nnbkey g0 down\nwait 300\nread /sys/status\nnbkey g0 up\nwait 500\n")
     st = re.findall(r"screen (on|off)", out)
     check(st[:1] == ["off"], "G-11", "the screen goes off after the sleep time", str(st))
     check(st[1:2] == ["on"] and "NB rec start" in out, "G-11", "G0 pressed while it is off: the screen on and recording", str(st))
-    out = c.run("set sleep 30s\nnb g0 down\nwait 31000\nread /sys/status\nnb g0 up\nwait 500\n")
+    out = c.run("set sleep 30s\nnbkey g0 down\nwait 31000\nread /sys/status\nnbkey g0 up\nwait 500\n")
     st = re.findall(r"screen (on|off)", out)
     check(st[:1] == ["on"], "G-11", "a recording longer than the sleep time keeps the screen on", str(st))
 
@@ -745,7 +800,7 @@ def main():
         accept()
     else:
         for s in (s_split, s_same_thing, s_checks, s_bare_todo, s_fail_three, s_rollback, s_offline_order, s_pieces, s_keys_record,
-                  s_her_note, s_her_open, s_her_web, s_her_tick, s_her_todos, s_her_undecided, s_her_offline, s_ask_offline, s_her_pose):
+                  s_guide, s_organise_net, s_her_note, s_her_open, s_her_web, s_her_tick, s_her_todos, s_her_undecided, s_her_offline, s_ask_offline, s_her_pose):
             print("==", s.__name__)
             s()
     bad = [r for r in results if not r[0]]

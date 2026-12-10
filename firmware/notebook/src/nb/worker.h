@@ -15,8 +15,8 @@ bool busy();                 // a round is queued or running
 const char *activity();      // what it does now ("转写 #12 第 1/2 段"), "" when idle
 enum class Phase : uint8_t { None, Net, Hear, Organise };   // the same as a kind: waiting for the network / the time, hearing, organising
 Phase phase();
-uint32_t changes();          // counts changes to the inbox: pages reload when it moves
-void changed();              // any task: the inbox changed (a redraw is asked for)
+uint32_t changes();          // counts changes to the inbox (inbox::version): pages reload when it moves
+void changed();              // any task: something shown changed (her line, what the worker does): a redraw
 
 // what she said last (the bottom line, design §6)
 struct Said {

@@ -23,25 +23,26 @@ namespace fy::nb::worker {
 
 namespace {
 
-// ---- the game block, cut once (front task, at boot)
-constexpr int A_BYTES = 12 * 1024;    // a request (and the notebook's scratch once it is sent); 12 KB leaves the recording's 8 KB room
-constexpr int B_BYTES = 12 * 1024;    // a reply
+// ---- the work region (mem::WORK) and the reading text (mem::READ), carved at boot (docs/11)
+// Requests are sent as they are put together (helper.cpp), so none is held here. The words of the
+// entry being organised are read while its request is sent; the model's reply then lands over them
+// (the items point into it until they are written). A piece's reply lands there too.
+constexpr int TEXT = 12 * 1024;       // the words, then the reply
 constexpr int WORDS = 6 * 1024;       // the words of the entry being organised (about 5 minutes said)
-constexpr int READER = 6 * 1024;
+constexpr int SCRATCH = book::SCRATCH;   // the notebook's (recents, the log, a note); an error reply; a piece's audio
+constexpr int READER = (int)mem::READ_BYTES;
+static_assert(WORDS <= TEXT, "the words fit where the reply lands");
 struct Block {
-    char a[A_BYTES];
-    char b[B_BYTES];
-    char words[WORDS];
+    char text[TEXT];
+    char scratch[SCRATCH];
     Recent rec[MAX_RECENT];
     Items items;
 };
 Block *blk = nullptr;
-void *tlsBlock = nullptr;
-bool tlsOut = false;
+static_assert(sizeof(Block) <= mem::WORK_BYTES, "the inbox work fits its region");
 char *reader = nullptr;
 
 std::atomic<bool> queued{false}, running{false}, waiting{false};
-std::atomic<uint32_t> nChanges{0};
 uint32_t lastTry = 0;
 char act[64] = "";
 std::atomic<uint8_t> ph{0};   // Phase
@@ -81,7 +82,7 @@ Step recognise(inbox::Entry &e) {
         setAct(Phase::Hear, tr("转写 #%d 第 %d/%d 段", "Hearing #%d part %d/%d"), e.seq, k + 1, e.segs);
         char pcm[48];
         inbox::segPath(e.seq, k, "pcm", pcm, sizeof pcm);
-        helper::Work w{blk->a, A_BYTES, blk->b, B_BYTES};
+        helper::Work w{blk->scratch, SCRATCH, blk->text, TEXT};
         const char *out;
         int len;
         helper::Got g = helper::transcribe(pcm, w, out, len, why, sizeof why);
@@ -109,18 +110,18 @@ bool join(inbox::Entry &e, char *why, int cap, bool &silent) {
         char sp[48];
         int got;
         inbox::segPath(e.seq, k, "txt", sp, sizeof sp);
-        if (!inbox::readAll(sp, blk->words + n, WORDS - n, got)) return snprintf(why, cap, "the words are over %d bytes", WORDS - 1), false;
+        if (!inbox::readAll(sp, blk->text + n, WORDS - n, got)) return snprintf(why, cap, "the words are over %d bytes", WORDS - 1), false;
         n += got;
     }
     if (!n) return silent = true, true;
-    return fs::write(sysId(), p, blk->words, (size_t)n).ok() || (snprintf(why, cap, "could not write %s", p), false);
+    return fs::write(sysId(), p, blk->text, (size_t)n).ok() || (snprintf(why, cap, "could not write %s", p), false);
 }
 
 bool words(const inbox::Entry &e, char *why, int cap) {
     char p[48];
     int n;
     inbox::path(e.seq, "text", p, sizeof p);
-    if (inbox::readAll(p, blk->words, WORDS, n)) return true;
+    if (inbox::readAll(p, blk->text, WORDS, n)) return true;
     return snprintf(why, cap, "the words are missing or over %d bytes", WORDS - 1), false;
 }
 
@@ -146,7 +147,7 @@ Step toLog(inbox::Entry &e) {
         e.state = inbox::GIVE;
         inbox::save(e);
         changed();
-        if (talk::hand(e, blk->words)) {
+        if (talk::hand(e, blk->text)) {
             line("NB given seq=%d %s", e.seq, "to 肥鱼");
             return HERS;
         }
@@ -164,7 +165,7 @@ Step logIt(inbox::Entry &e) {
             e.at = clock::now();
         }
         if (!words(e, why, sizeof why)) return snprintf(e.err, sizeof e.err, "%s", why), inbox::save(e), STOP;
-        if (!book::logWords(e, blk->words, e.at, blk->a, why, sizeof why)) return snprintf(e.err, sizeof e.err, "%s", why), inbox::save(e), STOP;
+        if (!book::logWords(e, blk->text, e.at, blk->scratch, why, sizeof why)) return snprintf(e.err, sizeof e.err, "%s", why), inbox::save(e), STOP;
         e.logged = true;
         line("NB logged seq=%d %s", e.seq, e.block);
     }
@@ -183,12 +184,12 @@ Step organise(inbox::Entry &e) {
     Cats cats;
     book::ensure();
     book::cats(cats);
-    int nrec = book::recents(blk->rec, MAX_RECENT, blk->a);
+    int nrec = book::recents(blk->rec, MAX_RECENT, blk->scratch);
     char day[40];
     today(e.at, day, sizeof day);
-    helper::Work w{blk->a, A_BYTES, blk->b, B_BYTES};
-    bool ok = helper::organize(blk->words, day, cats, blk->rec, nrec, w, blk->items, why, sizeof why) == helper::OK;
-    if (ok) ok = book::apply(e, blk->items, blk->rec, nrec, blk->a, why, sizeof why);
+    helper::Work w{blk->scratch, SCRATCH, blk->text, TEXT};
+    bool ok = helper::organize(blk->text, day, cats, blk->rec, nrec, w, blk->items, why, sizeof why) == helper::OK;
+    if (ok) ok = book::apply(e, blk->items, blk->rec, nrec, blk->scratch, why, sizeof why);
     if (!ok) {
         snprintf(e.err, sizeof e.err, "%s", why);
         if (++e.tries >= 3) e.state = inbox::FAIL;
@@ -215,6 +216,18 @@ void round(const char *) {
     }
     int seqs[64];
     int n = inbox::list(seqs, 64, false);
+    // Heard first (docs/11 §3.2): every recording waiting goes to the recogniser before any entry goes
+    // on to the model, so a round changes host once instead of twice an entry (each change: a new TLS
+    // handshake). Where it stopped (no network, a failure), that entry and the ones after it wait.
+    int unheard = n;   // the first entry (index) not heard
+    for (int i = 0; i < n; ++i) {
+        inbox::Entry e;
+        if (!inbox::load(seqs[i], e) || e.state != inbox::ASR || e.src != 'v') continue;
+        if (recognise(e) == STOP) {
+            unheard = i;
+            break;
+        }
+    }
     for (int i = 0; i < n && !wait; ++i) {
         inbox::Entry e;
         if (!inbox::load(seqs[i], e)) continue;
@@ -235,7 +248,7 @@ void round(const char *) {
         }
         if (!e.at && e.boot == inbox::bootNo() && clock::now()) e.at = clock::now() - (hal::ms() - e.up) / 1000;
         Step st = NEXT;
-        if (e.state == inbox::ASR) st = toLog(e);
+        if (e.state == inbox::ASR) st = e.src == 'v' && i >= unheard ? STOP : toLog(e);
         else if (e.state == inbox::GIVE) st = talk::over(e.seq) ? logIt(e) : HERS;   // she left it undecided: noted
         if (st == NEXT && e.state == inbox::ORG) st = organise(e);
         if (st == STOP) wait = true;
@@ -289,7 +302,7 @@ bool retry(int seq, char *msg, int cap) {
 // notes whose title, category or start hold any of the words (the latest MAX_RECENT), one a line
 int find(const char *q, char *out, int cap) {
     if (!blk) return 0;
-    int nrec = book::recents(blk->rec, MAX_RECENT, blk->a), n = 0, hits = 0;
+    int nrec = book::recents(blk->rec, MAX_RECENT, blk->scratch), n = 0, hits = 0;
     out[0] = 0;
     for (int i = 0; i < nrec && hits < 10; ++i) {
         const Recent &r = blk->rec[i];
@@ -310,29 +323,16 @@ int find(const char *q, char *out, int cap) {
     return hits;
 }
 
-namespace {
-
-void *lend(uint32_t bytes) {
-    if (tlsOut || !tlsBlock || bytes > mem::TLS_LEND_BYTES) return nullptr;
-    tlsOut = true;
-    return tlsBlock;
-}
-void giveBack(void *b) {
-    if (b == tlsBlock) tlsOut = false;
-}
-
-}  // namespace
-
 void begin() {
-    Arena &g = mem::arena(mem::GAME);
-    tlsBlock = g.alloc(mem::TLS_LEND_BYTES);
-    blk = static_cast<Block *>(g.alloc(sizeof(Block)));
-    reader = static_cast<char *>(g.alloc(READER));
-    if (!tlsBlock || !blk || !reader) {
-        consoleWrite("ERR nb: the game block is too small for the notebook");
+    blk = static_cast<Block *>(mem::block(mem::WORK));
+    reader = static_cast<char *>(mem::block(mem::READ));
+    if (!blk || !reader) {
+        blk = nullptr, reader = nullptr;
+        consoleWrite("ERR nb: no memory for the inbox (mem regions)");
         return;
     }
-    mem::setLender(lend, giveBack);
+    mem::report(mem::WORK, sizeof(Block));
+    mem::report(mem::READ, READER);
     inbox::countBoot();
     char l[96];
     snprintf(l, sizeof l, "NB ready boot=%u work=%u bytes", (unsigned)inbox::bootNo(), (unsigned)sizeof(Block));
@@ -357,9 +357,11 @@ void tick(uint32_t now) {
 bool busy() { return queued || running; }
 const char *activity() { return act; }
 Phase phase() { return (Phase)ph.load(); }
-uint32_t changes() { return nChanges; }
+// D48: a round waiting for the network said "等网络" again every 13-28 s; counted as an inbox change, it
+// sent the home page to list the inbox and scan the todos again each time (2.5 s of the card), and a
+// recording started then stood at 0.0 s
+uint32_t changes() { return inbox::version(); }
 void changed() {
-    ++nChanges;
     Event ev;
     ev.type = Ev::Redraw;
     app().bus.post(ev);

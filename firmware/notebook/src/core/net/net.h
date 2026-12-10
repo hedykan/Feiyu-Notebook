@@ -113,7 +113,7 @@ bool parseUrl(const char *s, Url &u);
 
 void cancel();   // any task: the exchange under way stops at its next read (Err::Cancelled)
 
-// Keep-alive: a connection kept open holds the TLS block lent from the game region until it is
+// Keep-alive: a connection kept open holds its TLS state in the TLS region (docs/11) until it is
 // dropped. Any task (never one an exchange may wait for): closes it unless an exchange is under
 // way (false then: try again later).
 bool dropKept();

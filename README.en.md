@@ -4,6 +4,8 @@
 
 English · [中文](README.md)
 
+> "Modern notes are dead. If you wonder who killed them, picture the big fat fish dancing on their grave, and not stopping even when the network goes down. Perhaps that is the truth. Introducing Feiyu Notebook. Available now from FEIYU Technology."
+
 A pocket voice notebook for the **M5Stack Cardputer ADV**. The TF card is an Obsidian vault (plain Markdown). Hold the side key G0 or Tab and tell 大肥鱼, "the big fat fish" (the community nickname of DeepSeek, the model behind her), whatever is on your mind: an idea, a todo, a line you just read, several things in one breath. She turns the recording into text, appends the words to the day's log, then splits them into separate notes: something new gets a new note, something you mentioned before is added to its note. It records offline too, and catches up once it is online.
 
 Put the card in a computer and open it with Obsidian as it is: nothing to convert.
@@ -68,7 +70,7 @@ The vault's own names stay Chinese in every language: the folders `日志` (logs
 
 ## Download
 
-- [GitHub Releases](https://github.com/hedykan/Feiyu-Notebook/releases): flash the firmware at 0x0 (`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<version>-cardputer-adv.bin`), install and upgrade alike, the TF card untouched
+- [GitHub Releases](https://github.com/hedykan/FeiyuNotebook/releases): flash the firmware at 0x0 (`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<version>-cardputer-adv.bin`), install and upgrade alike, the TF card untouched
 - M5Burner: search "Feiyu Notebook"
 
 ## The two keys
@@ -116,4 +118,4 @@ After the first boot press Fn+S for Settings → "Phone setup": scan the first c
 
 ## Licence
 
-[MIT](LICENSE). Third-party parts (Lua, TLSF, the Fusion Pixel font, the pinyin dictionary) keep their own licences, see [licenses/](licenses/README.md).
+[MIT](LICENSE). Third-party parts (TLSF, the Fusion Pixel font, the pinyin dictionary) keep their own licences, see [licenses/](licenses/README.md).

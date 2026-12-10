@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "../text/text.h"
 #include "tasks.h"
 
@@ -16,6 +17,7 @@ struct Job {
     void (*cfn)(void *);   // or: a call with a context, signalled when done
     void *ctx;
     os::Signal *done;
+    bool urgent;   // from the task that goes first (storageFirst): runs between a long job's steps too
     char arg[JOB_ARG];
 };
 
@@ -34,6 +36,7 @@ void count(int d) {
 // waited, and core 0's idle task did not run for 5 s: the task watchdog restarted the device (D111).
 // After BUSY_MS of jobs back to back it rests a millisecond.
 constexpr uint32_t BUSY_MS = 100;
+constexpr uint32_t SLOW_MS = 300;
 
 void runner(void *p) {
     Inbox &in = *static_cast<Inbox *>(p);
@@ -42,8 +45,17 @@ void runner(void *p) {
     for (;;)
         if (in.pop(j, os::FOREVER)) {
             if (!busySince) busySince = hal::ms() | 1;
+            const uint32_t t0 = hal::ms();
             if (j.fn) j.fn(j.arg);
             if (j.cfn) j.cfn(j.ctx);
+            // a storage job that holds the card long keeps the recording's writes waiting (docs/11):
+            // which one (addr2line on the address) and how long
+            if (&in == &storageInbox && hal::ms() - t0 > SLOW_MS) {
+                char l[96];
+                snprintf(l, sizeof l, "TASK slow storage fn=%p ms=%u arg=%.24s", j.fn ? (void *)j.fn : (void *)j.cfn,
+                         (unsigned)(hal::ms() - t0), j.fn ? j.arg : "");
+                hal::writeLine(l);
+            }
             count(-1);
             if (j.done) j.done->give();
             if (!in.size()) busySince = 0;   // the queue is empty: it waits in pop, the idle task runs
@@ -57,6 +69,7 @@ bool post(Inbox &in, JobFn fn, const char *arg) {
     j.cfn = nullptr;
     j.ctx = nullptr;
     j.done = nullptr;
+    j.urgent = false;
     j.arg[0] = 0;
     if (arg && !text::copy(j.arg, sizeof j.arg, arg)) return false;   // whole or not at all (D125)
     count(1);
@@ -83,6 +96,9 @@ bool fits(const char *arg) { return !arg || strlen(arg) < (size_t)JOB_ARG; }
 bool feiyu(JobFn fn, const char *arg) { return post(feiyuInbox, fn, arg); }
 bool storage(JobFn fn, const char *arg) { return post(storageInbox, fn, arg); }
 
+char firstName[16] = "";   // the task whose storage waits go first (one: the recording)
+void storageFirst() { snprintf(firstName, sizeof firstName, "%s", os::currentName()); }
+
 bool storageWait(void (*fn)(void *), void *ctx) {
     os::Signal done;
     Job j;
@@ -93,7 +109,9 @@ bool storageWait(void (*fn)(void *), void *ctx) {
     j.arg[0] = 0;
     count(1);
     int tries = 0;
-    while (!storageInbox.push(j)) {
+    const bool first = firstName[0] && !strcmp(os::currentName(), firstName);
+    j.urgent = first;
+    while (!(first ? storageInbox.pushFront(j) : storageInbox.push(j))) {
         if (++tries > 5000) {
             count(-1);
             return false;
@@ -105,6 +123,16 @@ bool storageWait(void (*fn)(void *), void *ctx) {
 }
 
 bool onStorage() { return !strcmp(os::currentName(), "storage"); }
+
+void storageService() {
+    if (!onStorage()) return;
+    Job j;
+    while (storageInbox.popIf(j, [](const Job &x) { return x.urgent; })) {
+        if (j.cfn) j.cfn(j.ctx);
+        count(-1);
+        if (j.done) j.done->give();
+    }
+}
 bool onFeiyu() { return !strcmp(os::currentName(), "feiyu"); }
 
 int queued(int which) { return which ? storageInbox.size() : feiyuInbox.size(); }

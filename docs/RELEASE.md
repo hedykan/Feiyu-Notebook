@@ -1,6 +1,6 @@
 # 发布
 
-三个渠道，同一个镜像：GitHub Release（hedykan/Feiyu-Notebook）、M5Burner 桌面端、M5Burner 网页版（burner.m5stack.com）。商店简介在 `tools/m5burner.json`（中英双语），每版的更新说明在 `docs/releases/<版本>.md`（中英双语；「## 下载哪个文件」之前的部分会被上传脚本截下来填进商店的版本说明）。
+三个渠道，同一个镜像：GitHub Release（hedykan/FeiyuNotebook）、M5Burner 桌面端、M5Burner 网页版（burner.m5stack.com）。商店简介在 `tools/m5burner.json`（中英双语），每版的更新说明在 `docs/releases/<版本>.md`（中英双语；「## 下载哪个文件」之前的部分会被上传脚本截下来填进商店的版本说明）。
 
 ## 发布前
 
@@ -19,7 +19,7 @@ export PATH=$HOME/.local/bin:$PATH
 PUBLISH_DENYLIST=<私有名单文件> make release VERSION=<版本>     # build/release/<版本>/
 
 # 3. GitHub Release
-gh release create <版本> --repo hedykan/Feiyu-Notebook --title "肥鱼笔记本 <版本>" \
+gh release create <版本> --repo hedykan/FeiyuNotebook --title "肥鱼笔记本 <版本>" \
   --notes-file docs/releases/<版本>.md build/release/<版本>/*.bin build/release/<版本>/SHA256SUMS.txt
 
 # 4. M5Burner 桌面端：第一次用 upload（带封面 assets/m5burner-cover.png，make m5burner-cover 生成），之后用 version

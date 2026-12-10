@@ -28,6 +28,7 @@
 #include "book.h"
 #include "inbox.h"
 #include "orient.h"
+#include "guide.h"
 #include "nb.h"
 #include "pages.h"
 #include "rec.h"
@@ -111,15 +112,24 @@ Mood mood() {
     }
 }
 
-// the line she says at the bottom: what she does, else what she said last, else the recording's problem
-void sayLine(Gfx &g) {
+// the line she says at the bottom: what she does, else the recording's problem, else (the home page)
+// what is not set up yet (D53: Fn+S, never a popup), else what she said last
+// the work under way, unless it only waits for the network and the home page can say why (D53)
+const char *doing(bool setupToo) {
     const char *s = worker::activity();
+    if (setupToo && worker::phase() == worker::Phase::Net && guide::hint()[0]) return "";
+    return s;
+}
+void sayLine(Gfx &g, bool setupToo = false) {
+    const char *s = doing(setupToo);
     if (!s[0] && rec::noteAt() && hal::ms() - rec::noteAt() < 8000) s = rec::note();
+    bool setup = false;
+    if (!s[0] && setupToo) setup = (s = guide::hint())[0];
     if (!s[0]) s = worker::said().text;
     if (!s[0]) s = tr("按住侧键或 Tab，对我说", "Hold G0 or Tab and talk to me");
     g.hline(0, SAY_Y - 1, W, T.line);
     mascotHead(g, mood(), 2, SAY_Y + 1, true);
-    g.text(FONT8, s, 15, SAY_Y + 2, worker::said().bad && !worker::activity()[0] ? T.warn : T.text, AL_L, W - 18);
+    g.text(FONT8, s, 15, SAY_Y + 2, setup ? T.acc : worker::said().bad && !doing(setupToo)[0] ? T.warn : T.text, AL_L, W - 18);
 }
 
 // ------------------------------------------------------------------ the inbox
@@ -143,6 +153,7 @@ void loadRows(const char *) {
     Row tmp;
     int got = 0;
     for (int i = 0; i < n; ++i) {
+        tasks::storageService();   // a recording's writes between two entries (docs/11)
         inbox::Entry e;
         if (!inbox::load(seqs[i], e)) continue;
         tmp = Row{};
@@ -208,7 +219,7 @@ public:
         return true;
     }
     void build(App &, NodeList &n) override {
-        if (worker::changes() != seen && !rowsLoading) {
+        if (worker::changes() != seen && !rowsLoading && !rec::recording()) {   // not while recording: the card is its (D48)
             seen = worker::changes();
             rowsLoading = true;
             if (!tasks::storage(loadRows, "")) rowsLoading = false;
@@ -1044,7 +1055,8 @@ public:
     bool onBack(App &) override { return true; }
     void build(App &, NodeList &n) override {
         char s[64];
-        snprintf(s, sizeof s, tr("在听 %u.%u 秒 · 第 %d 段", "Listening %u.%u s · part %d"), (unsigned)(rec::ms() / 1000), (unsigned)(rec::ms() / 100 % 10), rec::piece() + 1);
+        if (!rec::live()) snprintf(s, sizeof s, "%s", tr("准备录音…", "Getting ready…"));   // the microphone not on yet (D48)
+        else snprintf(s, sizeof s, tr("在听 %u.%u 秒 · 第 %d 段", "Listening %u.%u s · part %d"), (unsigned)(rec::ms() / 1000), (unsigned)(rec::ms() / 100 % 10), rec::piece() + 1);
         n.add("rec.state", Role::Status, s);
     }
     void draw(App &a, Gfx &g, const NodeList &) override {
@@ -1229,6 +1241,7 @@ int collectTodos(Todo *got) {
     });
     int n = 0;
     for (int i = 0; i < nRel; ++i) {
+        tasks::storageService();   // a recording's writes between two notes (docs/11)
         char p[112];
         snprintf(p, sizeof p, "%s/%s", book::VAULT, rels[i]);
         eachLine(p, [&](char *l) {
@@ -1340,17 +1353,19 @@ public:
         return true;
     }
     void build(App &, NodeList &n) override {
-        if (vaultSeen != vaultVer + worker::changes() && !todosLoading) {   // a note written, or she edited one
+        // not while recording: the card is the recording's (D48); its end draws the page again
+        if (vaultSeen != vaultVer + worker::changes() && !todosLoading && !rec::recording()) {   // a note written, or she edited one
             vaultSeen = vaultVer + worker::changes();
             todosLoading = true;
             if (!tasks::storage(loadTodos, "")) todosLoading = false;
         }
-        if (worker::changes() != seenRows && !rowsLoading) {   // the inbox's latest
+        if (worker::changes() != seenRows && !rowsLoading && !rec::recording()) {   // the inbox's latest
             seenRows = worker::changes();
             rowsLoading = true;
             if (!tasks::storage(loadRows, "")) rowsLoading = false;
         }
-        n.add("today.status", Role::Status, worker::activity()[0] ? worker::activity() : worker::said().text);
+        const char *setup = guide::hint();   // as the say line: what she does, what is not set up, what she said
+        n.add("today.status", Role::Status, doing(true)[0] ? doing(true) : setup[0] ? setup : worker::said().text);
         os::Lock l(rowsLock);
         if (sel >= nTodos) sel = nTodos ? nTodos - 1 : 0;
         char key[16], label[160];
@@ -1397,7 +1412,7 @@ public:
             }
         }
         herCorner(a, g, true, fT, fB);
-        sayLine(g);
+        sayLine(g, true);
         hints(g, keys(a));
     }
 };
@@ -1408,7 +1423,7 @@ public:
 class SettingsPage : public Page {
 public:
     int sel = 0;
-    enum Row { R_LANG, R_TURN, R_LIGHT, R_PHONE, R_WIFI, R_ABOUT, ROWS };
+    enum Row { R_LANG, R_TURN, R_LIGHT, R_PHONE, R_WIFI, R_LLM, R_ASR, R_ABOUT, ROWS };
     enum { A_UP = 1, A_DOWN, A_LEFT, A_RIGHT, A_OK };
     const char *route() const override { return ROUTE_SETTINGS; }
     bool animated() const override { return wifi::state() == wifi::State::Connecting || herBusy(); }
@@ -1448,6 +1463,14 @@ public:
             break;
         case R_PHONE: label = tr("手机设置", "Phone setup"), value = ">"; break;
         case R_WIFI: label = "Wi-Fi", value = wifiText(); break;
+        case R_LLM:   // only whether it is filled in (D53)
+        case R_ASR: {
+            guide::Have h = guide::have();
+            bool set = r == R_LLM ? h.llm : h.asr;
+            label = r == R_LLM ? tr("DeepSeek 密钥", "DeepSeek key") : tr("通义千问密钥", "Qwen key");
+            value = !h.known ? "…" : set ? tr("已填", "set") : tr("没填", "not set");
+            break;
+        }
         default: label = tr("版本", "Version"), value = FY_VERSION;
         }
     }
@@ -1466,7 +1489,7 @@ public:
         } else if (sel == R_PHONE && dir == 0)
             a.navigate(ROUTE_PHONE);
         else
-            a.shake();   // Wi-Fi and the version are only shown
+            a.shake();   // Wi-Fi, the keys and the version are only shown
     }
     bool act(App &a, int action, const KeyEvent &) override {
         if (action == A_UP) sel = sel > 0 ? sel - 1 : 0;
@@ -1477,7 +1500,7 @@ public:
     }
     void build(App &, NodeList &n) override {
         char key[24];
-        static const char *const K[] = {"lang", "turn", "light", "phone", "wifi", "version"};
+        static const char *const K[] = {"lang", "turn", "light", "phone", "wifi", "llmkey", "asrkey", "version"};
         for (int r = 0; r < ROWS; ++r) {
             const char *l, *v;
             rowText(r, l, v);
@@ -1492,7 +1515,9 @@ public:
         header(g, IC_STAR, tr("设置", "Settings"), nullptr, a.status);
         int y = BODY_Y + 3;
         int fT = -1, fB = -1;
-        for (int r = 0; r < ROWS && y + ROW_H <= SAY_Y; ++r, y += ROW_H) {
+        const int fit = (SAY_Y - y - 4) / ROW_H;   // landscape holds 7 of the 8: the list moves with the selection
+        const int top = sel >= fit ? sel - fit + 1 : 0;
+        for (int r = top; r < ROWS && y + ROW_H <= SAY_Y; ++r, y += ROW_H) {
             if (r == R_WIFI) y += 4;   // the shown-only rows, a little apart
             const char *l, *v;
             rowText(r, l, v);

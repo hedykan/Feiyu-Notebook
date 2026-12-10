@@ -33,6 +33,13 @@ bool storage(JobFn fn, const char *arg);
 // Run fn(ctx) on the storage task and wait until it has run (not from the front task: it never
 // waits for the card). ctx stays the caller's. False when the queue stayed full for 5 s.
 bool storageWait(void (*fn)(void *ctx), void *ctx);
+// the calling task's waits on the storage task go ahead of the queue from now on (D48: a recording
+// writes 4 KB every 128 ms and has only 256 ms of buffer; behind a page's 1.5 s listing it lost audio
+// and showed 0.0 s). It still waits for the job running then
+void storageFirst();
+// from a long storage job, between its steps (when it holds no file open): the first task's jobs
+// waiting now run here, so a recording's writes wait for a step, not for the whole job (docs/11)
+void storageService();
 bool onStorage();                               // called from the storage task
 bool onFeiyu();                                 // called from the feiyu task
 int pending();

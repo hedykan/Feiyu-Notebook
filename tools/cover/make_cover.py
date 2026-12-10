@@ -97,7 +97,7 @@ def main():
     im.paste(m, (sx + sw - m.width + 16 * S, sy + sh - m.height + 14 * S), m)
 
     if not a.m5burner:
-        d.text((x0, 322 * S), "github.com/hedykan/Feiyu-Notebook", font=font(fp, 11), fill=DIM)
+        d.text((x0, 322 * S), "github.com/hedykan/FeiyuNotebook", font=font(fp, 11), fill=DIM)
 
     os.makedirs(a.out, exist_ok=True)
     if a.m5burner:

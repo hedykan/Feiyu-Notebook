@@ -22,9 +22,34 @@ public:
         return true;
     }
 
+    // ahead of the rest (a job that cannot wait its turn)
+    bool pushFront(const T &v) {
+        {
+            os::Lock g(m_);
+            if (count_ == N) return false;
+            head_ = (head_ + N - 1) % N;
+            items_[head_] = v;
+            count_++;
+            if (count_ > peak_) peak_ = count_;
+        }
+        ready_.give();
+        return true;
+    }
+
     bool tryPop(T &out) {
         os::Lock g(m_);
         if (!count_) return false;
+        out = items_[head_];
+        head_ = (head_ + 1) % N;
+        count_--;
+        return true;
+    }
+
+    // the first item, only if it is one pred accepts (a job that may run inside another, tasks.cpp)
+    template <typename P>
+    bool popIf(T &out, P pred) {
+        os::Lock g(m_);
+        if (!count_ || !pred(items_[head_])) return false;
         out = items_[head_];
         head_ = (head_ + 1) % N;
         count_--;

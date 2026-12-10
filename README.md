@@ -4,6 +4,8 @@
 
 [English](README.en.md) · 中文
 
+> “现代笔记已经死了。如果您好奇是谁杀了现代笔记，请想象一下大肥鱼在它的坟头跳舞，并且在断网的时候也没有停下来的样子，或许那就是真相。隆重推出肥鱼笔记。FEIYU科技现已有售。”
+
 跑在 **M5Stack Cardputer ADV** 上的随身语音笔记本。TF 卡就是一个 Obsidian 笔记库（纯 Markdown）：按住侧键 G0 或 Tab 对大肥鱼（DeepSeek）说一句话，灵感、待办、刚看到的一句话，一口气说好几件也行。她把录音转成文字，原文追加进当天的日志，再拆成一条条记进笔记：新的事新建一篇，说过的事补充到原来那篇。不联网也能记，联网后自动补做。
 
 把卡插到电脑上，用 Obsidian 直接打开就能看，不需要任何转换。
@@ -68,7 +70,7 @@
 
 ## 下载
 
-- [GitHub Releases](https://github.com/hedykan/Feiyu-Notebook/releases)：固件写到 0x0（`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<版本>-cardputer-adv.bin`），首次安装和升级相同，不动 TF 卡
+- [GitHub Releases](https://github.com/hedykan/FeiyuNotebook/releases)：固件写到 0x0（`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<版本>-cardputer-adv.bin`），首次安装和升级相同，不动 TF 卡
 - M5Burner：搜「Feiyu Notebook」
 
 ## 准备两个 Key
@@ -116,4 +118,4 @@ make accept                       # 按键验收：每页每个键都有反应
 
 ## 许可证
 
-[MIT](LICENSE)。第三方组件（Lua、TLSF、Fusion Pixel 字体、拼音词典）各自的许可见 [licenses/](licenses/README.md)。
+[MIT](LICENSE)。第三方组件（TLSF、Fusion Pixel 字体、拼音词典）各自的许可见 [licenses/](licenses/README.md)。

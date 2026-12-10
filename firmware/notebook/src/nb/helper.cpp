@@ -56,7 +56,14 @@ struct Collect : net::Sink {
     char *b;
     int cap, n = 0;
     uint32_t total = 0;
-    Collect(char *buf, int c) : b(buf), cap(c) {}
+    char *okB, *errB;   // a 2xx reply lands in one, anything else (an error, retried) in the other
+    int okCap, errCap;
+    Collect(char *buf, int c) : b(buf), cap(c), okB(buf), errB(buf), okCap(c), errCap(c) {}
+    Collect(char *buf, int c, char *err, int ec) : b(buf), cap(c), okB(buf), errB(err), okCap(c), errCap(ec) {}
+    void begin(int status) override {
+        bool ok = status >= 200 && status < 300;
+        b = ok ? okB : errB, cap = ok ? okCap : errCap, n = 0, total = 0;
+    }
     bool data(const char *p, size_t k) override {
         total += (uint32_t)k;
         for (size_t i = 0; i < k && n < cap - 1; ++i) b[n++] = p[i];
@@ -170,42 +177,72 @@ const char SYSTEM[] =
     "只输出 JSON，格式：{\"items\":[{\"to\":\"新建\",\"title\":\"\",\"category\":\"\",\"tags\":[],\"body\":\"\","
     "\"todos\":[{\"text\":\"\",\"date\":\"\"}],\"related\":[]}]}";
 
-// a request built in a fixed buffer, JSON strings escaped on the way in
+// A request body produced twice (docs/11): once only counted (Content-Length), once sent in small
+// pieces as it is put together, so no buffer holds it. JSON strings are escaped on the way.
 struct Req {
-    char *b;
-    int cap, n = 0;
-    bool over = false;
+    net::Conn *c = nullptr;   // null: counting
+    size_t n = 0;
+    bool bad = false;         // a write failed
+    int k = 0;
+    char buf[256];
+    void flush() {
+        if (c && k && !bad) bad = !c->write(buf, (size_t)k);
+        k = 0;
+    }
     void raw(const char *s, int len) {
-        if (n + len >= cap) {
-            over = true;
-            return;
+        n += (size_t)len;
+        if (!c) return;
+        while (len > 0 && !bad) {
+            int m = len < (int)sizeof buf - k ? len : (int)sizeof buf - k;
+            memcpy(buf + k, s, (size_t)m), k += m, s += m, len -= m;
+            if (k == (int)sizeof buf) flush();
         }
-        memcpy(b + n, s, (size_t)len), n += len, b[n] = 0;
     }
     void raw(const char *s) { raw(s, (int)strlen(s)); }
     void esc(const char *s, int len) {   // inside a JSON string
-        for (int i = 0; i < len && !over; ++i) {
-            unsigned char c = (unsigned char)s[i];
+        for (int i = 0; i < len; ++i) {
+            unsigned char ch = (unsigned char)s[i];
             char e[8];
-            if (c == '"' || c == '\\') e[0] = '\\', e[1] = (char)c, raw(e, 2);
-            else if (c == '\n') raw("\\n", 2);
-            else if (c < 0x20) snprintf(e, sizeof e, "\\u%04x", c), raw(e, 6);
-            else raw(s + i, 1);
+            if (ch == '"' || ch == '\\') e[0] = '\\', e[1] = (char)ch, raw(e, 2);
+            else if (ch == '\n') raw("\\n", 2);
+            else if (ch < 0x20) snprintf(e, sizeof e, "\\u%04x", ch), raw(e, 6);
+            else {   // a run of plain bytes at once
+                int j = i;
+                while (j < len && (unsigned char)s[j] >= 0x20 && s[j] != '"' && s[j] != '\\') ++j;
+                raw(s + i, j - i), i = j - 1;
+            }
         }
     }
     void esc(const char *s) { esc(s, (int)strlen(s)); }
 };
 
-class MemBody : public net::Body {
+// a body whose bytes build(q) produces (called twice: counted, then sent)
+template <typename F>
+class Built : public net::Body {
 public:
-    MemBody(const char *p, size_t n) : p_(p), n_(n) {}
-    size_t length() override { return n_; }
-    bool write(net::Conn &c) override { return c.write(p_, n_); }
+    explicit Built(F build) : build_(build) {}
+    size_t length() override {
+        if (!len_) {
+            Req q;
+            build_(q);
+            len_ = q.n;
+        }
+        return len_;
+    }
+    bool write(net::Conn &c) override {
+        Req q;
+        q.c = &c;
+        build_(q);
+        q.flush();
+        return !q.bad && q.n == length();
+    }
 
 private:
-    const char *p_;
-    size_t n_;
+    F build_;
+    size_t len_ = 0;
 };
+template <typename F>
+Built<F> built(F f) { return Built<F>(f); }
 
 // the model's items, as walk() hands their fields over: "items.2.todos.0.date"
 struct Parse {
@@ -369,14 +406,11 @@ struct Hits : net::Sink {
 int web(const char *query, char *out, int cap, char *why, int wcap) {
     int si = net::serviceIndex(LLM);
     if (si < 0) return snprintf(why, wcap, "no %s service", LLM), -1;
-    char body[512];
-    Req q{body, (int)sizeof body};
-    q.raw("{\"query\":\""), q.esc(query), q.raw("\",\"count\":5}");
-    if (q.over) return snprintf(why, wcap, "搜索词太长（最多 128 字）"), -1;
+    auto b = built([&](Req &q) { q.raw("{\"query\":\""), q.esc(query), q.raw("\",\"count\":5}"); });
+    if (b.length() > 512) return snprintf(why, wcap, "搜索词太长（最多 128 字）"), -1;
     char auth[limits::SECRET + 8];
     if (!bearer(net::service(si).key, auth, sizeof auth, why, wcap)) return -1;
     if (!net::up(20000, why, wcap)) return memset(auth, 0, sizeof auth), -1;
-    MemBody b(q.b, (size_t)q.n);
     Hits h(out, cap);
     net::Header hd[] = {{"Authorization", auth}, {"Content-Type", "application/json"}};
     net::Request rq;
@@ -432,6 +466,7 @@ Got transcribe(const char *pcm, Work &w, const char *&out, int &outLen, char *wh
     net::Header h[] = {{"Authorization", auth}, {"Content-Type", "application/json"}};
     net::Request rq;
     rq.method = "POST", rq.url = ASR_URL, rq.headers = h, rq.nheaders = 2, rq.body = &body, rq.timeoutMs = 60000, rq.attempts = 2;
+    rq.keep = true;   // a round hears all its pieces first, on one connection (docs/11 §3.2)
     uint32_t t0 = hal::ms();
     net::Result res = net::fetch(rq, sink);
     memset(auth, 0, sizeof auth);
@@ -465,27 +500,27 @@ Got organize(const char *words, const char *today, const Cats &cats, const Recen
         int si = net::serviceIndex(LLM);
         if (si < 0) return snprintf(why, cap, "no %s service", LLM), FAILED;
         const net::Service &svc = net::service(si);
-        Req q{w.a, w.aCap};
-        q.raw("{\"model\":\""), q.raw(svc.model), q.raw("\","), q.raw(svc.extra ? svc.extra : "");
-        q.raw("\"temperature\":0.2,\"response_format\":{\"type\":\"json_object\"},\"messages\":[{\"role\":\"system\",\"content\":\"");
-        q.esc(SYSTEM);
-        q.raw("\"},{\"role\":\"user\",\"content\":\"");
-        q.esc("今天："), q.esc(today), q.esc("\n分类表：");
-        for (int i = 0; i < cats.n; ++i) q.esc(i ? "、" : ""), q.esc(cats.name[i]);
-        q.esc("\n已有笔记（标题｜分类｜开头）：\n");
-        if (!nrec) q.esc("（无）\n");
-        for (int i = 0; i < nrec; ++i) q.esc("- "), q.esc(rec[i].title), q.esc("｜"), q.esc(rec[i].cat), q.esc("｜"), q.esc(rec[i].head), q.esc("\n");
-        q.esc("原文：\n"), q.esc(words);
-        q.raw("\"}]}");
-        if (q.over) return snprintf(why, cap, "the request is over %d bytes", w.aCap), FAILED;
         char auth[limits::SECRET + 8];
         if (!bearer(svc.key, auth, sizeof auth, why, cap)) return FAILED;
         if (!net::up(20000, why, cap)) return memset(auth, 0, sizeof auth), FAILED;
-        MemBody body(q.b, (size_t)q.n);
-        Collect sink(w.b, w.bCap);
+        auto body = built([&](Req &q) {   // the words are read while it is sent ...
+            q.raw("{\"model\":\""), q.raw(svc.model), q.raw("\","), q.raw(svc.extra ? svc.extra : "");
+            q.raw("\"temperature\":0.2,\"response_format\":{\"type\":\"json_object\"},\"messages\":[{\"role\":\"system\",\"content\":\"");
+            q.esc(SYSTEM);
+            q.raw("\"},{\"role\":\"user\",\"content\":\"");
+            q.esc("今天："), q.esc(today), q.esc("\n分类表：");
+            for (int i = 0; i < cats.n; ++i) q.esc(i ? "、" : ""), q.esc(cats.name[i]);
+            q.esc("\n已有笔记（标题｜分类｜开头）：\n");
+            if (!nrec) q.esc("（无）\n");
+            for (int i = 0; i < nrec; ++i) q.esc("- "), q.esc(rec[i].title), q.esc("｜"), q.esc(rec[i].cat), q.esc("｜"), q.esc(rec[i].head), q.esc("\n");
+            q.esc("原文：\n"), q.esc(words);
+            q.raw("\"}]}");
+        });
+        Collect sink(w.b, w.bCap, w.a, w.aCap);   // ... and the reply may land over them (a 2xx one: never retried)
         net::Header h[] = {{"Authorization", auth}, {"Content-Type", "application/json"}};
         net::Request rq;
         rq.method = "POST", rq.url = svc.url, rq.headers = h, rq.nheaders = 2, rq.body = &body, rq.timeoutMs = 90000, rq.attempts = 2;
+        rq.keep = true;   // the round's entries one after another on one connection (docs/11 §3.2)
         uint32_t t0 = hal::ms();
         net::Result res = net::fetch(rq, sink);
         memset(auth, 0, sizeof auth);
@@ -494,7 +529,7 @@ Got organize(const char *words, const char *today, const Cats &cats, const Recen
         Found f{"choices.0.message.content"};
         if (whole) json::walk(sink.b, (size_t)sink.n, found, &f);
         char l[120];
-        snprintf(l, sizeof l, "NB llm request %s status=%d sent=%d got=%u ms=%u", net::errName(res.err), res.status, q.n, (unsigned)sink.total,
+        snprintf(l, sizeof l, "NB llm request %s status=%d sent=%u got=%u ms=%u", net::errName(res.err), res.status, (unsigned)body.length(), (unsigned)sink.total,
                  (unsigned)(hal::ms() - t0));
         consoleWrite(l);
         if (!res.ok()) return snprintf(why, cap, "model: %s %d %.60s", net::errName(res.err), res.status, f.msg[0] ? f.msg : res.why), FAILED;

@@ -98,6 +98,7 @@ int secret(const char *name, char *out, int cap);
 bool secretName(const char *name);                                  // [A-Za-z0-9._-], no leading dot, <= 40
 Result setSecret(const char *name, const char *value, size_t n);
 Result listSecrets(Sink &sink);                                     // "name bytes" per line
+uint32_t secretsVersion();   // any task: moves on each change (setSecret), so a cache of which are set can tell
 
 // virtual files: /sys/<name>, registered by whoever produces them (core/app). gen runs on the
 // front task; query is what followed '?' in the path ("" when none); return false with why set

@@ -49,7 +49,6 @@ int freeHeap() { return -1; }
 int heapLargest() { return -1; }
 int heapMinFree() { return -1; }
 void *allocRegion(size_t bytes) { return aligned_alloc(8, (bytes + 7) & ~(size_t)7); }
-void freeRegion(void *block) { free(block); }
 bool radio(bool on) {
     radioOn_ = on;
     return true;
@@ -72,7 +71,7 @@ bool micQueue(int16_t *buf, size_t n) {
 }
 int micBusy() { return 0; }
 void micEnd() {}
-void tlsLent(uint32_t &times, uint32_t &peak, uint32_t &heapFallbacks) { times = peak = heapFallbacks = 0; }
+void tlsStats(uint32_t &connections, uint32_t &heapFallbacks) { connections = heapFallbacks = 0; }
 bool wifiConnect(const char *, const char *, uint32_t, char *why, int cap, int, const uint8_t *) {
     if (!desktopWifi) snprintf(why, cap, "no Wi-Fi on the desktop harness");
     return desktopWifi;

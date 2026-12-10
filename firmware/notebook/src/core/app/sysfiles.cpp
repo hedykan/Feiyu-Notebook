@@ -6,8 +6,8 @@
 //                      character (1..16, default 4): a header
 //                      line, a legend line, then one line per row of cells. Each cell is the colour
 //                      most of its pixels are nearest to, among the 16 theme colours of the legend
-//                      (one hex digit each). Lossy for anything drawn outside the theme (M5 adds a
-//                      lossless palette mode for cartridges).
+//                      (one hex digit each). Lossy for anything drawn outside the theme (mode=rgb is
+//                      lossless).
 // /sys/status          version, language, run state, battery, card, settings, radio, the frame
 //                      buffer (D144), then the memory regions exactly as the "mem" command prints them
 #include <stdio.h>
@@ -20,10 +20,7 @@
 #include "../fs/fs.h"
 #include "../fs/log.h"
 #include "../hal/hal.h"
-#include "../look/look.h"
 #include "../mem/mem.h"
-#include "../net/cartnet.h"
-#include "../run/run.h"
 #include "../ui/i18n.h"
 #include "../ui/theme.h"
 #include "../version.h"
@@ -53,8 +50,8 @@ const Swatch LEGEND[16] = {
     {"secD", &Theme::secD}, {"ok", &Theme::ok},     {"warn", &Theme::warn}, {"err", &Theme::err},
 };
 
-// "scale=N&x=X&y=Y&w=W&h=H&mode=auto|nearest|palette|rgb", every part optional and in any order
-enum class Mode : uint8_t { Auto, Nearest, Palette, Rgb };
+// "scale=N&x=X&y=Y&w=W&h=H&mode=auto|nearest|rgb", every part optional and in any order
+enum class Mode : uint8_t { Auto, Nearest, Rgb };
 bool screenQuery(const char *q, int &scale, int &x, int &y, int &w, int &h, Mode &mode) {
     while (*q) {
         char key[8];
@@ -67,7 +64,6 @@ bool screenQuery(const char *q, int &scale, int &x, int &y, int &w, int &h, Mode
             size_t n = e ? (size_t)(e - q) : strlen(q);
             if (n == 4 && !strncmp(q, "auto", 4)) mode = Mode::Auto;
             else if (n == 7 && !strncmp(q, "nearest", 7)) mode = Mode::Nearest;
-            else if (n == 7 && !strncmp(q, "palette", 7)) mode = Mode::Palette;
             else if (n == 3 && !strncmp(q, "rgb", 3)) mode = Mode::Rgb;
             else return false;
             q += n + (e ? 1 : 0);
@@ -92,16 +88,10 @@ bool genScreen(fs::TextOut &out, const char *query, char *why, int cap) {
     Mode mode = Mode::Auto;
     if (!screenQuery(query, scale, x0, y0, w, h, mode)) {
         snprintf(why, cap,
-                 "/sys/screen?scale=N&x=X&y=Y&w=W&h=H&mode=auto|nearest|palette|rgb (each optional; N 1-16; the area inside 240x135)");
+                 "/sys/screen?scale=N&x=X&y=Y&w=W&h=H&mode=auto|nearest|rgb (each optional; N 1-16; the area inside 240x135)");
         return false;
     }
-    int npal = 0;
-    const uint16_t *pal = run::screenPalette(npal);
-    if (mode == Mode::Palette && !pal) {
-        snprintf(why, cap, "mode=palette needs a running cartridge of the pixel kit");
-        return false;
-    }
-    if (mode == Mode::Auto) mode = pal ? Mode::Palette : Mode::Nearest;
+    if (mode == Mode::Auto) mode = Mode::Nearest;
     if (x0 + w > W) w = W - x0;
     if (y0 + h > H) h = H - y0;
     App &a = app();
@@ -121,47 +111,6 @@ bool genScreen(fs::TextOut &out, const char *query, char *why, int cap) {
             for (int cx = 0; cx < cols; ++cx) {
                 uint16_t c = swap16(fb.get(x0 + cx * scale, y0 + cy * scale));
                 row[k++] = HEX[c >> 12], row[k++] = HEX[(c >> 8) & 15], row[k++] = HEX[(c >> 4) & 15], row[k++] = HEX[c & 15];
-            }
-            row[k++] = '\n';
-            out.write(row, (size_t)k);
-        }
-        return true;
-    }
-    if (mode == Mode::Palette) {
-        // lossless: every cell is the palette index most of its pixels have; '?' (or '??') for a
-        // colour that is not in the palette
-        int digits = npal <= 16 ? 1 : 2;
-        int cols = (w + scale - 1) / scale, rows = (h + scale - 1) / scale;
-        out.fmt("screen w=%d h=%d scale=%d cols=%d rows=%d mode=palette colors=%d", W, H, scale, cols, rows, npal);
-        if (x0 || y0 || w != W || h != H) out.fmt(" area=%d,%d,%dx%d", x0, y0, w, h);
-        out.str("\npalette");
-        for (int i = 0; i < npal; ++i) out.fmt(" %x=%06x", i, (unsigned)hexOf(pal[i]));
-        out.str("\n");
-        char row[2 * W + 2];
-        static const char HEX[] = "0123456789abcdef";
-        for (int cy = 0; cy < rows; ++cy) {
-            int k = 0;
-            for (int cx = 0; cx < cols; ++cx) {
-                int best = -1, bestN = 0;
-                auto indexOf = [&](uint16_t px) {
-                    for (int i = 0; i < npal; ++i)
-                        if (pal[i] == px) return i;
-                    return 256;
-                };
-                if (scale == 1) best = indexOf(fb.get(x0 + cx, y0 + cy));
-                // the majority index of the cell
-                int counts[257];
-                if (scale > 1) memset(counts, 0, sizeof counts);
-                for (int y = y0 + cy * scale; scale > 1 && y < y0 + (cy + 1) * scale && y < y0 + h; ++y)
-                    for (int x = x0 + cx * scale; x < x0 + (cx + 1) * scale && x < x0 + w; ++x) {
-                        int idx = indexOf(fb.get(x, y));
-                        if (++counts[idx] > bestN) bestN = counts[idx], best = idx;
-                    }
-                if (best == 256 || best < 0) {
-                    row[k++] = '?';
-                    if (digits == 2) row[k++] = '?';
-                } else if (digits == 1) row[k++] = HEX[best];
-                else row[k++] = HEX[best >> 4], row[k++] = HEX[best & 15];
             }
             row[k++] = '\n';
             out.write(row, (size_t)k);
@@ -240,9 +189,6 @@ bool genStatus(fs::TextOut &out, const char *query, char *why, int cap) {
     out.fmt("radio %s wifi=%s\n", hal::radioOn() ? "on" : "off", a.status.wifi ? "connected" : "no");
     out.fmt("logs dropped=%u\n", (unsigned)logs::dropped());
     char cart[220];
-    run::statusLine(cart, sizeof cart);
-    out.str(cart);
-    out.str("\n");
     agent::statusLine(cart, sizeof cart);
     out.str(cart);
     out.str("\n");
@@ -250,7 +196,7 @@ bool genStatus(fs::TextOut &out, const char *query, char *why, int cap) {
             fullscreen() ? "on" : "off");
     {   // the frame buffer as this boot has it, and what the setting makes it at the next (D144)
         Screen &fb = a.screen();
-        const char *next = hal::keepGet(SCREEN_KEY, 0) ? "indexed" : "rgb565";
+        const char *next = hal::keepGet(SCREEN_KEY, 1) ? "indexed" : "rgb565";
         if (fb.indexed()) {
             Screen::Stats st = fb.stats();
             out.fmt("framebuf mode=indexed bytes=%u saved=%u colours=%d/%d peak=%d sweeps=%u misses=%u next=%s\n", (unsigned)fb.bytes(),
@@ -259,12 +205,6 @@ bool genStatus(fs::TextOut &out, const char *query, char *why, int cap) {
             out.fmt("framebuf mode=rgb565 bytes=%u saved=0 next=%s\n", (unsigned)fb.bytes(), next);
     }
     out.fmt("keys shakes=%u\n", (unsigned)a.shakes);   // refusals so far (the key walk)
-    cartnet::statusLine(cart, sizeof cart);   // a net cartridge's use today (D141)
-    out.str(cart);
-    out.str("\n");
-    look::statusLine(cart, sizeof cart);   // looks today (D145)
-    out.str(cart);
-    out.str("\n");
     mem::dump(memLine, &out);
     return true;
 }
@@ -275,7 +215,7 @@ void registerSysFiles() {
     fs::registerSys("page", genPage,
                     "当前页面与其上浮层的节点树，每行一个 JSON；第一行是路由、语言、运行态与层数，大块内容只给引用和大小");
     fs::registerSys("screen", genScreen,
-                    "当前画面的文本网格：?scale=N（1–16，默认 4）每格 N×N 像素；&x=&y=&w=&h= 只看一块区域；mode=palette 在像素卡带运行时按调色板编号逐格输出（无损，auto 时自动选），否则取 16 个主题色中最接近的（有损）");
+                    "当前画面的文本网格：?scale=N（1–16，默认 4）每格 N×N 像素；&x=&y=&w=&h= 只看一块区域；mode=nearest（默认）取 16 个主题色中最接近的（有损），mode=rgb 逐格输出原色（无损）");
     fs::registerSys("status", genStatus, "版本、语言、运行态、电量、卡、设置、射频、日志、屏幕缓冲（模式、字节、省下多少），以及与 mem 相同的内存分区各行");
 }
 

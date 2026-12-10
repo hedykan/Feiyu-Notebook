@@ -14,6 +14,7 @@ const char *stateName(State s);   // off not-set connecting up failed
 
 void begin();      // front task, at boot: joins in the background once the card is up
 State state();     // any task (Up while the driver mends a drop is Connecting)
+int failures();    // any task: tries in a row that found no saved network to join (0 once up)
 const char *ssid();   // the network joined or being tried ("" when none)
 
 // Any task but the front one: joins a saved network (the last one first, at its access point

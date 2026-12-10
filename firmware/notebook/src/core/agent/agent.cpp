@@ -1034,46 +1034,6 @@ void readTask(TaskState &t) {
     knownPace = t.pace;
 }
 
-// the pace line rewritten (storage task): "自主：X" replaces the one at the head, or goes first
-void paceJob(const char *arg) {
-    Pace p = (Pace)(arg[0] - '0');
-    char line[48];
-    snprintf(line, sizeof line, "自主：%s", paceName(p));
-    constexpr int MAX = 16 * 1024;   // task.md is her short notes; past this the line is left to her
-    fs::Result r;
-    long n = fs::size(sysId(), "/agent/task.md", r);
-    if (n < 0) n = 0;
-    if (n > MAX) {
-        logs::put(logs::ERR, "agent: task.md is %ld bytes, the pace not written", n);
-        return;
-    }
-    char *old = static_cast<char *>(malloc((size_t)n + 1)), *out = static_cast<char *>(malloc((size_t)n + sizeof line + 2));
-    if (!old || !out) {
-        free(old), free(out);
-        logs::put(logs::ERR, "agent: no memory to write the pace");
-        return;
-    }
-    int got = n ? fs::readAt(sysId(), "/agent/task.md", 0, old, (int)n, r) : 0;
-    if (got < 0) got = 0;
-    old[got] = 0;
-    // the line within the head (its first 12 lines)
-    const char *at = nullptr, *p2 = old;
-    for (int i = 0; i < 12 && *p2 && !at; ++i) {
-        if (!strncmp(p2, "自主", 6)) at = p2;
-        const char *nl = strchr(p2, '\n');
-        p2 = nl ? nl + 1 : p2 + strlen(p2);
-    }
-    int k;
-    if (at) {
-        const char *end = strchr(at, '\n');
-        end = end ? end : at + strlen(at);
-        k = snprintf(out, (size_t)n + sizeof line + 2, "%.*s%s%s", (int)(at - old), old, line, end);
-    } else
-        k = snprintf(out, (size_t)n + sizeof line + 2, "%s\n%s", line, old);
-    fs::Result w = fs::write(sysId(), "/agent/task.md", out, (size_t)k);
-    if (!w.ok()) logs::put(logs::ERR, "agent: the pace not written: %s", w.why);
-    free(old), free(out);
-}
 void paceRead(const char *) {
     TaskState t;
     readTask(t);
@@ -1095,7 +1055,7 @@ void answerOnce(const char *question, bool again) {
     st.round = 0;
     st.work = 0;
     st.heapMin = -1;
-    Arena &arena = mem::arena(mem::AGENT);
+    Arena &arena = mem::arena(mem::TURN);
     arena.reset();
     Mem *m = static_cast<Mem *>(arena.alloc(sizeof(Mem)));
     bool out = false;
@@ -1349,7 +1309,6 @@ namespace {
 // work page's context), so it waits here; one at a time
 char asked[400];
 std::atomic<bool> queued{false};
-bool held = false;   // asked while a game had the agent block (D98): starts when it comes back
 
 void job(const char *) {
     answer(asked);
@@ -1372,11 +1331,6 @@ void onEvent(const Event &e, void *) {
     if (a.whereHook) a.whereHook(a, at, sizeof at);
     if (!text::format(asked, sizeof asked, "[page=%s base=%s%s%s] %s", a.route(), a.baseRoute(), at[0] ? " at=" : "", at, a.lastAsk))
         snprintf(asked, sizeof asked, "[page=%s base=%s] %s", a.route(), a.baseRoute(), a.lastAsk);
-    if (mem::away(mem::AGENT)) {   // a game is played on her block: the question waits for it
-        held = true;
-        app().bus.publish(Ev::AgentSay, "游戏借用了我的内存，退出游戏后我就开始。");
-        return;
-    }
     queued = true;
     if (!tasks::feiyu(job, "")) {
         queued = false;
@@ -1386,12 +1340,6 @@ void onEvent(const Event &e, void *) {
 }  // namespace
 
 Pace pace() { return knownPace; }
-void setPace(Pace p) {
-    knownPace = p;
-    static char arg[2];
-    arg[0] = (char)('0' + (int)p), arg[1] = 0;
-    if (!tasks::storage(paceJob, arg)) logs::put(logs::ERR, "agent: the pace not queued");
-}
 
 void setPrompt(const char *p) { prompt = p ? p : PROMPT; }
 void setContext(bool (*fn)(char *out, int cap)) { contextFn = fn; }
@@ -1419,16 +1367,10 @@ bool waitingForNet() { return offlineWaiting; }
 void forgetOffline() { offlineWaiting = false; }
 
 void retryOffline() {
-    if (!offlineWaiting || queued || working || held || mem::away(mem::AGENT)) return;
+    if (!offlineWaiting || queued || working) return;
     queued = true;
     if (!tasks::feiyu(againJob, "")) queued = false;
 }
 
-void released() {
-    if (!held || mem::away(mem::AGENT) || queued || working) return;
-    held = false;
-    queued = true;
-    if (!tasks::feiyu(job, "")) queued = false;
-}
 
 }  // namespace fy::agent

@@ -765,6 +765,7 @@ int secret(const char *name, char *out, int cap) {
     return j.n;
 }
 
+std::atomic<uint32_t> secretsVer{1};
 Result setSecret(const char *name, const char *value, size_t n) {
     Result r;
     if (!secretName(name)) {
@@ -781,8 +782,10 @@ Result setSecret(const char *name, const char *value, size_t n) {
     BufSource src(value, n);
     WriteJob j{cp, &src, nullptr, nullptr, 0, 0, n ? 0 : 2, 0, Result{}};
     if (!viaStorage(writeCard, &j, r)) return r;
+    if (j.r.ok()) secretsVer++;
     return j.r;
 }
+uint32_t secretsVersion() { return secretsVer; }
 
 Result listSecrets(Sink &sink) {
     Result r;

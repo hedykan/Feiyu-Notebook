@@ -54,7 +54,6 @@ bool idle();    // nothing asked of her is waiting or being worked on
 // sets it on the chat page (Fn+A) or by telling her; she changes the line when asked.
 enum class Pace : uint8_t { Step, Result, All };
 Pace pace();                    // as last read or set (the chat page shows it)
-void setPace(Pace p);           // front task: the line written on the card (a storage job)
 const char *paceName(Pace p);   // 每步都停 / 每个成果停 / 一口气做完
 void stop();    // any task: the question under way ends after its current step (a person's word)
 
@@ -64,9 +63,6 @@ int statusLine(char *out, int cap);
 // tests: what a string becomes inside the request body's JSON (invalid UTF-8 -> \\ufffd)
 bool escapeForTest(const char *s, size_t n, std::string &out, bool more = false);
 bool busy();    // a question is being worked on
-// front task: the agent block is back from a game that borrowed it (D98); a question asked
-// meanwhile starts now
-void released();
 // front task: she stops after the step under way and waits (paused), or goes on; words said while
 // she works (a question asked meanwhile) go into her conversation at her next step and end a pause
 void pause();

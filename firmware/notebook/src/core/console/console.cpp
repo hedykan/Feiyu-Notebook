@@ -1,9 +1,6 @@
-#include "../run/run.h"
 #include "console.h"
 
 #include "../text/text.h"
-#include "../voice/voice.h"
-#include "../look/look.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -70,16 +67,12 @@ void registerCommands() {
     console::registerUi();
     console::registerFiles();
     console::registerSys();
-    voice::registerCommands();
-    look::registerCommands();
     cmd::registerDocs();
-    run::registerCore();   // the cartridge packs and /docs/api/ (after the command manuals)
     cmd::setConsole(&out);
 }
 
 void consoleBegin(App &app) {
     registerCommands();
-    look::begin();
     app.bus.subscribe(evBit(Ev::PageShown) | evBit(Ev::AgentAsk) | evBit(Ev::AgentSay), onEvent, nullptr);
 }
 

@@ -25,33 +25,25 @@ namespace fy {
 
 namespace {
 
-// mbedTLS's memory while a TLS connection is open comes from a block of the game region lent for
-// it (D79, mem::borrow): the handshake and the record buffers peak at ~40 KB, and the heap Wi-Fi
-// leaves (~44 KB) ends up in pieces too small for them (M7 device runs: "alloc(16749) failed",
-// RSA verify failing with 43 KB free in 7 KB pieces). Only the task that opened the connection
-// allocates there (Wi-Fi's WPA code also goes through mbedTLS, on its own task, and keeps what it
-// takes); everything else, and everything when no block could be lent (a cartridge runs), is heap.
-// the two record buffers (16.7 + 4.4 KB) and what the handshake leaves (~5 KB): the 16.7 KB
-// receive buffer is taken again for every big record, and with 22 KB it no longer fitted beside
-// those leftovers (D107: a 64-picture reply failed 3 times, heap_fallbacks=3, the heap's largest
-// piece 15 KB). 26 KB still fits beside the cartridge store (81.9 KB game block, store 54.1 KB, D85)
-constexpr uint32_t TLS_LEND_BYTES = mem::TLS_LEND_BYTES;   // core/mem/mem.h
-Arena lentArena;
-void *lentBlock = nullptr;
-TaskHandle_t borrower = nullptr;
-portMUX_TYPE lentLock = portMUX_INITIALIZER_UNLOCKED;
-uint32_t lends = 0, heapFallbacks = 0, peakUsed = 0;
+// mbedTLS's memory while a TLS connection is open comes from the TLS region (docs/11, D49), carved
+// at boot: the handshake and the record buffers peak at ~40 KB, and the heap Wi-Fi leaves ends up in
+// pieces too small for them (M7 device runs: "alloc(16749) failed"). Only the task that opened the
+// connection allocates there (Wi-Fi's WPA code also goes through mbedTLS, on its own task, and keeps
+// what it takes): everything else, and what does not fit, is heap (counted: MEM tls heap_fallbacks).
+// One connection at a time (net::fetch holds its lock while one is open or kept).
+TaskHandle_t owner = nullptr;
+portMUX_TYPE tlsLock = portMUX_INITIALIZER_UNLOCKED;
+uint32_t conns = 0, heapFallbacks = 0;
 
 void *tlsCalloc(size_t n, size_t size) {
     if (size && n > SIZE_MAX / size) return nullptr;
     size_t bytes = n * size;
     void *p = nullptr;
-    if (lentBlock && borrower == xTaskGetCurrentTaskHandle() && bytes < TLS_LEND_BYTES) {
-        portENTER_CRITICAL(&lentLock);
-        p = lentArena.alloc((uint32_t)bytes);
-        if (lentArena.used() > peakUsed) peakUsed = lentArena.used();
+    if (owner == xTaskGetCurrentTaskHandle() && bytes < mem::TLS_BYTES) {
+        portENTER_CRITICAL(&tlsLock);
+        p = mem::arena(mem::TLS).alloc((uint32_t)bytes);
         if (!p) heapFallbacks++;
-        portEXIT_CRITICAL(&lentLock);
+        portEXIT_CRITICAL(&tlsLock);
         if (p) return memset(p, 0, bytes);
     }
     return heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -60,40 +52,24 @@ void *tlsCalloc(size_t n, size_t size) {
 void tlsFree(void *p) {
     if (!p) return;
     bool mine = false;
-    portENTER_CRITICAL(&lentLock);
-    if (lentBlock && lentArena.owns(p)) lentArena.free(p), mine = true;
-    portEXIT_CRITICAL(&lentLock);
+    portENTER_CRITICAL(&tlsLock);
+    Arena &a = mem::arena(mem::TLS);
+    if (a.owns(p)) a.free(p), mine = true;
+    portEXIT_CRITICAL(&tlsLock);
     if (!mine) heap_caps_free(p);
 }
 
-void beginLent() {   // before a TLS connection, on the task that will use it
+void beginTls() {   // before a TLS connection, on the task that will use it
     static bool installed = false;
     if (!installed) {
         mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree);
         installed = true;
     }
-    if (!lentBlock) {
-        void *b = mem::borrow(TLS_LEND_BYTES);
-        if (!b) return;   // the heap, as before
-        portENTER_CRITICAL(&lentLock);
-        lentArena.init(b, TLS_LEND_BYTES);
-        lentBlock = b;
-        portEXIT_CRITICAL(&lentLock);
-        lends++;
-    }
-    borrower = xTaskGetCurrentTaskHandle();
+    owner = xTaskGetCurrentTaskHandle();
+    conns++;
 }
 
-void endLent() {   // the connection is closed: everything of it is freed, the block goes back
-    borrower = nullptr;
-    if (!lentBlock) return;
-    portENTER_CRITICAL(&lentLock);
-    bool empty = lentArena.used() == 0;
-    void *b = empty ? lentBlock : nullptr;
-    if (empty) lentBlock = nullptr;
-    portEXIT_CRITICAL(&lentLock);
-    if (b) mem::giveBack(b);   // otherwise kept (something of the session is still in it) for the next one
-}
+void endTls() { owner = nullptr; }   // the connection is closed: what it had in the region is freed
 
 class DeviceConn : public net::Conn {
 public:
@@ -104,7 +80,7 @@ public:
             return false;
         }
         if (tls) {
-            beginLent();
+            beginTls();
             tlsOpen_ = true;
             auto *s = new NetworkClientSecure();
             s->setCACertBundle(x509_crt_bundle_start, (size_t)(x509_crt_bundle_end - x509_crt_bundle_start));
@@ -146,7 +122,7 @@ public:
         }
         if (tlsOpen_) {
             tlsOpen_ = false;
-            endLent();
+            endTls();
         }
     }
 
@@ -165,7 +141,7 @@ void netBegin() { net::setConnFactory(make); }
 
 bool wifiConnected() { return WiFi.status() == WL_CONNECTED; }
 
-void tlsLent(uint32_t &times, uint32_t &peak, uint32_t &heapFallback) { times = lends, peak = peakUsed, heapFallback = heapFallbacks; }
+void tlsStats(uint32_t &connections, uint32_t &fallbacks) { connections = conns, fallbacks = heapFallbacks; }
 
 bool wifiConnect(const char *ssid, const char *pass, uint32_t timeoutMs, char *why, int cap, int channel, const uint8_t *bssid) {
     if (!radio(true)) {

@@ -2,6 +2,7 @@
 
 #include "../text/text.h"
 
+#include <algorithm>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -453,13 +454,9 @@ int history(Question *out, int cap) {
         }
     }
     // newest first (out is a ring from `first`, oldest first)
-    if (n > 1) {
-        Question *t = static_cast<Question *>(malloc(sizeof(Question) * (size_t)n));
-        if (t) {
-            for (int i = 0; i < n; ++i) t[i] = out[(first + n - 1 - i) % cap];
-            memcpy(out, t, sizeof(Question) * (size_t)n);
-            free(t);
-        }
+    if (n > 1) {   // in place: the ring turned so the oldest is first, then reversed
+        std::rotate(out, out + first, out + cap);
+        std::reverse(out, out + n);
     }
     return n;
 }
