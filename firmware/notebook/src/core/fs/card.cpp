@@ -1,3 +1,4 @@
+#include "../task/tasks.h"
 #include "card.h"
 
 #include <dirent.h>
@@ -761,33 +762,36 @@ void settle(const char *left) {
 }
 
 void cleanDir(int depth) {
-    // leftovers first (collected, then settled with the directory closed), X.fy-new before X.fy-old.
-    // They are collected in the read window (free during the boot): 4 slots of 128 bytes.
+    // leftovers (collected, then settled with the directory closed): every X.fy-new of the directory
+    // before any X.fy-old, since settling an X.fy-old first would restore the old file over a complete
+    // new one. One read of the directory when there are none (D54: it was two, ~0.2 s each for a
+    // folder of 129 long names). They are collected in the read window (free during the boot).
     constexpr int SLOT = sizeof io / 4;
     static_assert(SLOT >= PATH_FULL_MAX, "a leftover's full path must fit a slot");
     char (*found)[SLOT] = reinterpret_cast<char (*)[SLOT]>(io);
-    // every X.fy-new of the directory before any X.fy-old: settling an X.fy-old first would
-    // restore the old file over a complete new one
-    for (const char *suffix : {TEMP_SUFFIX, OLD_SUFFIX})
-        for (int round = 0; round < 64; ++round) {
-            int nf = 0;
-            bool more = false;
-            size_t len0 = strlen(walk);
-            DIR *d = ::opendir(walk);
-            if (!d) return;
-            while (struct dirent *e = ::readdir(d)) {
-                if (!endsWith(e->d_name, suffix)) continue;
-                if (len0 + 1 + strlen(e->d_name) >= (size_t)SLOT) continue;   // not one of ours: too long
-                if (nf == 4) {
-                    more = true;
-                    break;
-                }
-                snprintf(found[nf++], SLOT, "%s/%s", walk, e->d_name);
+    for (int round = 0; round < 128; ++round) {
+        int nf = 0;
+        bool more = false, news = false;
+        size_t len0 = strlen(walk);
+        DIR *d = ::opendir(walk);
+        if (!d) return;
+        while (struct dirent *e = ::readdir(d)) {
+            bool isNew = endsWith(e->d_name, TEMP_SUFFIX);
+            if (!isNew && !endsWith(e->d_name, OLD_SUFFIX)) continue;
+            if (len0 + 1 + strlen(e->d_name) >= (size_t)SLOT) continue;   // not one of ours: too long
+            if (!isNew && news) continue;   // the olds wait for a round without news
+            if (isNew && !news) nf = 0, more = false, news = true;   // olds collected so far: dropped
+            if (nf == 4) {
+                more = true;
+                if (news) break;
+                continue;
             }
-            ::closedir(d);
-            for (int i = 0; i < nf; ++i) settle(found[i]);
-            if (!more) break;
+            snprintf(found[nf++], SLOT, "%s/%s", walk, e->d_name);
         }
+        ::closedir(d);
+        for (int i = 0; i < nf; ++i) settle(found[i]);
+        if (!news && !more) break;   // nothing new left, every old settled
+    }
     if (depth >= 6) return;
     DIR *d = ::opendir(walk);
     if (!d) return;
@@ -798,6 +802,7 @@ void cleanDir(int depth) {
         snprintf(walk + len, sizeof walk - len, "/%s", e->d_name);
         cleanDir(depth + 1);
         walk[len] = 0;
+        tasks::storageService();   // a recording's writes between two folders (the read window is free here)
     }
     ::closedir(d);
 }
@@ -808,8 +813,14 @@ void cleanup() {
     dropKept();
     fs::Result r;
     if (!usable(r)) return;
-    snprintf(walk, sizeof walk, "%s%s", hal::cardRoot(), ROOT);
-    cleanDir(0);
+    // only where the notebook writes (D54): a card that also held FeiyuOS has its carts, assets and
+    // saves beside ours, and walking them made the boot's first storage job last 5 to 11 s
+    static const char *const MINE[] = {"/agent", "/saves/nb", "/config", "/secrets", "/tmp"};
+    for (const char *m : MINE) {
+        snprintf(walk, sizeof walk, "%s%s%s", hal::cardRoot(), ROOT, m);
+        cleanDir(0);
+        tasks::storageService();
+    }
 }
 
 }  // namespace fy::card

@@ -17,12 +17,15 @@ struct Job {
     void (*cfn)(void *);   // or: a call with a context, signalled when done
     void *ctx;
     os::Signal *done;
-    bool urgent;   // from the task that goes first (storageFirst): runs between a long job's steps too
     char arg[JOB_ARG];
 };
 
 using Inbox = XQueue<Job, 4>;
 Inbox feiyuInbox, storageInbox;
+// The recording's card work (storageFirst) has slots of its own: at boot the inbox above is full of
+// page loads, and a write that had to wait for room there waited 5 s and lost the recording (D54).
+// The storage task looks here before each job, and between a long job's steps (storageService).
+XQueue<Job, 2> storageUrgent;
 bool started = false;
 os::Mutex countM;
 int inFlight = 0;
@@ -43,7 +46,7 @@ void runner(void *p) {
     Job j;
     uint32_t busySince = 0;
     for (;;)
-        if (in.pop(j, os::FOREVER)) {
+        if ((&in == &storageInbox && storageUrgent.tryPop(j)) || in.pop(j, os::FOREVER)) {
             if (!busySince) busySince = hal::ms() | 1;
             const uint32_t t0 = hal::ms();
             if (j.fn) j.fn(j.arg);
@@ -58,7 +61,7 @@ void runner(void *p) {
             }
             count(-1);
             if (j.done) j.done->give();
-            if (!in.size()) busySince = 0;   // the queue is empty: it waits in pop, the idle task runs
+            if (!in.size() && !storageUrgent.size()) busySince = 0;   // the queue is empty: it waits in pop, the idle task runs
             else if (hal::ms() - busySince > BUSY_MS) os::sleepMs(1), busySince = 0;
         }
 }
@@ -69,7 +72,6 @@ bool post(Inbox &in, JobFn fn, const char *arg) {
     j.cfn = nullptr;
     j.ctx = nullptr;
     j.done = nullptr;
-    j.urgent = false;
     j.arg[0] = 0;
     if (arg && !text::copy(j.arg, sizeof j.arg, arg)) return false;   // whole or not at all (D125)
     count(1);
@@ -110,14 +112,14 @@ bool storageWait(void (*fn)(void *), void *ctx) {
     count(1);
     int tries = 0;
     const bool first = firstName[0] && !strcmp(os::currentName(), firstName);
-    j.urgent = first;
-    while (!(first ? storageInbox.pushFront(j) : storageInbox.push(j))) {
+    while (!(first ? storageUrgent.push(j) : storageInbox.push(j))) {
         if (++tries > 5000) {
             count(-1);
             return false;
         }
         os::sleepMs(1);
     }
+    if (first) storageInbox.wake();   // a storage task waiting for work looks at the urgent slots
     done.take(os::FOREVER);
     return true;
 }
@@ -127,7 +129,7 @@ bool onStorage() { return !strcmp(os::currentName(), "storage"); }
 void storageService() {
     if (!onStorage()) return;
     Job j;
-    while (storageInbox.popIf(j, [](const Job &x) { return x.urgent; })) {
+    while (storageUrgent.tryPop(j)) {
         if (j.cfn) j.cfn(j.ctx);
         count(-1);
         if (j.done) j.done->give();

@@ -22,20 +22,6 @@ public:
         return true;
     }
 
-    // ahead of the rest (a job that cannot wait its turn)
-    bool pushFront(const T &v) {
-        {
-            os::Lock g(m_);
-            if (count_ == N) return false;
-            head_ = (head_ + N - 1) % N;
-            items_[head_] = v;
-            count_++;
-            if (count_ > peak_) peak_ = count_;
-        }
-        ready_.give();
-        return true;
-    }
-
     bool tryPop(T &out) {
         os::Lock g(m_);
         if (!count_) return false;
@@ -45,24 +31,14 @@ public:
         return true;
     }
 
-    // the first item, only if it is one pred accepts (a job that may run inside another, tasks.cpp)
-    template <typename P>
-    bool popIf(T &out, P pred) {
-        os::Lock g(m_);
-        if (!count_ || !pred(items_[head_])) return false;
-        out = items_[head_];
-        head_ = (head_ + 1) % N;
-        count_--;
-        return true;
-    }
-
-    // wait up to timeoutMs (os::FOREVER) for an item
+    // wait up to timeoutMs (os::FOREVER) for an item; false also when woken (wake) with none here
     bool pop(T &out, uint32_t timeoutMs) {
-        for (;;) {
-            if (tryPop(out)) return true;
-            if (!ready_.take(timeoutMs)) return tryPop(out);
-        }
+        if (tryPop(out)) return true;
+        ready_.take(timeoutMs);
+        return tryPop(out);
     }
+    // a pop waiting now returns (the waiter has something else to look at)
+    void wake() { ready_.give(); }
 
     int size() {
         os::Lock g(m_);
