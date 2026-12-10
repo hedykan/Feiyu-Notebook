@@ -10,7 +10,6 @@
 #include "../fs/config.h"
 #include "../hal/hal.h"
 #include "../hal/os.h"
-#include "../mem/htrace.h"
 #include "../net/setup.h"
 #include "../mem/mem.h"
 #include "../net/net.h"
@@ -291,18 +290,6 @@ Res doNet(Call &c) {
     return c.ok("queued");
 }
 
-Res doHtrace(Call &c) {   // the memory hunt (core/mem/htrace.h)
-    const char *op = c.arg(0);
-    char why[96];
-    if (!strcmp(op, "start")) return htrace::start(why, sizeof why) ? c.ok("tracing") : c.fail("unavailable", "%s", why);
-    if (!strcmp(op, "stop")) return htrace::stop(), c.ok("stopped");
-    if (!strcmp(op, "dump")) {
-        if (!htrace::available()) return c.fail("unavailable", "not in this build (needs the heap-tracing libs)");
-        htrace::dump([](const char *l, void *ctx) { static_cast<Call *>(ctx)->line(l); }, &c);
-        return c.ok();
-    }
-    return c.fail("usage", "htrace start | stop | dump");
-}
 
 Res doPhone(Call &c) {   // the phone setup (core/net/setup.h, D92)
     const char *op = c.arg(0);
@@ -369,7 +356,6 @@ const Arg A_PHONE[] = {{"op", Kind::Word, false, "start、stop、status 或 req"
                        {"method", Kind::Word, true, "req：GET 或 POST"},
                        {"path", Kind::Word, true, "req：路径，如 /api/state"},
                        {"body", Kind::Text, true, "req：POST 的正文，a=b&c=d"}};
-const Arg A_HTRACE[] = {{"op", Kind::Word, false, "start、stop 或 dump"}};
 const Arg A_XTASK[] = {{"line", Kind::Line, false, "一条完整的命令行"}};
 const Arg A_AS[] = {{"who", Kind::Word, false, "human、agent、cart 或 cart:<卡带名>"}, {"line", Kind::Line, false, "一条完整的命令行"}};
 
@@ -415,10 +401,6 @@ const Cmd SYS[] = {
      "start 开热点和配置网页（设置里的「手机配置」也是它）；stop 关掉并去连 Wi-Fi；status 打出状态、加入热点的二维码内容"
      "和网页地址；req 像手机那样请求网页（桌面测试用），打出状态码、类型、长度和回复的开头。",
      "phone start\nphone status\nphone req POST /api/wifi \"ssid=home&password=12345678\"", doPhone},
-    {"htrace", A_HTRACE, 1, cmd::HUMAN, Cat::Debug, 0, "堆追踪：找出空闲堆最低时谁占着内存",
-     "只在用带堆追踪的库编的调试固件里有效。start 开始记录每次分配（记录放在游戏区），一个高优先级任务每毫秒看一次空闲堆；"
-     "stop 停止；dump 打出最低点那一刻还活着的分配，每行 HT <字节> <调用地址…>，地址用 addr2line 对固件的 elf 换成函数名。",
-     "htrace start\nhtrace dump", doHtrace},
     {"net", A_NET, 3, cmd::HUMAN, Cat::Debug, 0, "手动测网络：连 Wi-Fi，或取一个网址",
      "在肥鱼任务上执行，立刻返回 OK queued。net up 用密钥 wifi.ssid / wifi.password 连 Wi-Fi，做完打一行 "
      "NET up ok|failed ms=<耗时>；net get 再取整个回复（证书按内置证书包校验），打一行 NET get <ok|错误> status=<状态码> "

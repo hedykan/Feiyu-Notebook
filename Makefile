@@ -14,14 +14,7 @@ M5GFX ?= $(HOME)/Develope/feiyu-libs/M5GFX/src
 SDL_CFLAGS := $(shell pkg-config --cflags sdl2)
 SDL_LIBS := $(shell pkg-config --libs sdl2)
 
-# Lua (part of the core) and M5GFX for the desktop
-LUA_SRC := $(wildcard $(CORE)/lua/*.c)
-LUA_OBJ := $(patsubst $(CORE)/lua/%.c,build/lua/%.o,$(LUA_SRC))
-build/lua/%.o: $(CORE)/lua/%.c $(CORE)/lua/luaconf.h
-	@mkdir -p build/lua
-	$(CC) -std=gnu99 -O2 -Wall -c -o $@ $<
-build/liblua.a: $(LUA_OBJ)
-	ar rcs $@ $^
+# M5GFX for the desktop
 M5GFX_SRC := $(wildcard $(M5GFX)/lgfx/v1/*.cpp $(M5GFX)/lgfx/v1/misc/*.cpp $(M5GFX)/lgfx/v1/panel/*.cpp \
 	$(M5GFX)/lgfx/v1/platforms/sdl/*.cpp $(M5GFX)/lgfx/utility/*.c $(M5GFX)/lgfx/utility/*.cpp \
 	) $(shell find $(M5GFX)/lgfx/Fonts -name '*.c' -o -name '*.cpp') $(M5GFX)/M5GFX.cpp
@@ -31,7 +24,7 @@ build/m5gfx/%.o: $(M5GFX)/%
 	$(CXX) -std=c++17 -O2 -w $(SDL_CFLAGS) -I$(M5GFX) -x c++ -c -o $@ $<
 build/libm5gfx.a: $(M5GFX_OBJ)
 	ar rcs $@ $^
-LIBS := build/liblua.a build/libm5gfx.a
+LIBS := build/libm5gfx.a
 
 SRC := $(shell find $(SKETCH)/src -name '*.cpp') tools/desktop/main.cpp tools/desktop/hal_desktop.cpp tools/desktop/os_desktop.cpp
 HDR := $(shell find $(SKETCH)/src -name '*.h')

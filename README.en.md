@@ -68,7 +68,7 @@ The vault's own names stay Chinese in every language: the folders `日志` (logs
 
 ## Download
 
-- [GitHub Releases](https://github.com/hedykan/Feiyu-Notebook/releases): flash the firmware at 0x0 (`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<version>-cardputer-adv.bin`), install and upgrade alike, the TF card untouched
+- [GitHub Releases](https://github.com/hedykan/FeiyuNotebook/releases): flash the firmware at 0x0 (`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<version>-cardputer-adv.bin`), install and upgrade alike, the TF card untouched
 - M5Burner: search "Feiyu Notebook"
 
 ## The two keys
@@ -116,4 +116,4 @@ After the first boot press Fn+S for Settings → "Phone setup": scan the first c
 
 ## Licence
 
-[MIT](LICENSE). Third-party parts (Lua, TLSF, the Fusion Pixel font, the pinyin dictionary) keep their own licences, see [licenses/](licenses/README.md).
+[MIT](LICENSE). Third-party parts (TLSF, the Fusion Pixel font, the pinyin dictionary) keep their own licences, see [licenses/](licenses/README.md).

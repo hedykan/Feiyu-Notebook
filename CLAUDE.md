@@ -33,4 +33,4 @@
 - 真模型只在设备语料测试里跑；逻辑问题用桌面版加假回复测试。
 - 不打印、不写入密钥、Wi-Fi 名称和密码、局域网地址；密钥只经环境变量或管道传。
 - 大肥鱼形象以 `~/Develope/feiyu-game/docs/MASCOT.md` 为准，沿用已有姿态，不另起炉灶。
-- 仓库公开在 GitHub（hedykan/Feiyu-Notebook，MIT）：首次发布之后，改动走分支，不直接推 main；提交里不出现真实人名、密钥、Wi-Fi 名称和局域网地址，示例数据用虚构的。
+- 仓库公开在 GitHub（hedykan/FeiyuNotebook，MIT）：首次发布之后，改动走分支，不直接推 main；提交里不出现真实人名、密钥、Wi-Fi 名称和局域网地址，示例数据用虚构的。

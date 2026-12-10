@@ -68,7 +68,7 @@
 
 ## 下载
 
-- [GitHub Releases](https://github.com/hedykan/Feiyu-Notebook/releases)：固件写到 0x0（`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<版本>-cardputer-adv.bin`），首次安装和升级相同，不动 TF 卡
+- [GitHub Releases](https://github.com/hedykan/FeiyuNotebook/releases)：固件写到 0x0（`esptool --chip esp32s3 write_flash 0x0 feiyu-notebook-<版本>-cardputer-adv.bin`），首次安装和升级相同，不动 TF 卡
 - M5Burner：搜「Feiyu Notebook」
 
 ## 准备两个 Key
@@ -116,4 +116,4 @@ make accept                       # 按键验收：每页每个键都有反应
 
 ## 许可证
 
-[MIT](LICENSE)。第三方组件（Lua、TLSF、Fusion Pixel 字体、拼音词典）各自的许可见 [licenses/](licenses/README.md)。
+[MIT](LICENSE)。第三方组件（TLSF、Fusion Pixel 字体、拼音词典）各自的许可见 [licenses/](licenses/README.md)。

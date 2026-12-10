@@ -67,7 +67,7 @@ public:
     const uint16_t *row(int y, uint16_t *tmp) const;
     void clear(uint16_t c) { putRun(0, W * H, ink(c)); }
     uint16_t *rowBuffer() { return row_; }   // indexed: one row's room, in DMA-capable RAM (the panel's)
-    uint8_t *indices() { return fb8_; }      // indexed only (LGFX draws into it, run/pack_gfx)
+    uint8_t *indices() { return fb8_; }      // indexed only (LGFX draws into it)
     uint16_t *rgb565s() { return fb16_; }    // RGB565 only
 
     uint32_t gen() const { return gen_; }   // changes when indices were freed

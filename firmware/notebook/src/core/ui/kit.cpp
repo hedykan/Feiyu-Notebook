@@ -7,7 +7,6 @@
 #include "../app/app.h"
 #include "../hal/hal.h"
 #include "../net/wifi.h"
-#include "../voice/voice.h"
 #include "art.h"
 #include <lgfx/utility/lgfx_qrcode.h>
 
@@ -412,7 +411,6 @@ Pose idlePose(const App &a, bool walk) {
 }
 
 Pose mascotPose(const App &a, bool walk) {
-    if (voice::state() != voice::State::Idle) return Pose::Listen;
     if (a.waiting) {   // what her step is: "第 N 步 · read /carts/…", "… · sh run x --ticks 30"
         const char *d = strstr(a.progress, " · ");
         if (d) d += strlen(" · ");
@@ -436,7 +434,7 @@ const char *poseName(Pose p) {
 }
 
 Mood mascotMood(const App &a) {
-    if (a.waiting || voice::state() != voice::State::Idle) return Mood::Think;
+    if (a.waiting) return Mood::Think;
     if (a.replyFailed && justSaid(a, ERROR_MS)) return Mood::Worried;
     if (justSaid(a, HAPPY_MS)) return Mood::Happy;
     return Mood::Neutral;
