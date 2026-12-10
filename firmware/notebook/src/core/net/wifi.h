@@ -20,6 +20,8 @@ const char *ssid();   // the network joined or being tried ("" when none)
 // Any task but the front one: joins a saved network (the last one first, at its access point
 // first), or says why not. Already up: true at once.
 bool connect(char *why, int cap);
+// on: joins stop at once and none starts until off (the phone setup, D57); not counted as failures
+void hold(bool on);
 void connectLater();   // front task: the same on the feiyu task, in the background
 
 // While a cartridge is played with the Wi-Fi's memory (D98): the radio is off and nothing joins

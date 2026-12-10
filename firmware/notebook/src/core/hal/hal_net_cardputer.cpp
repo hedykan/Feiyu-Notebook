@@ -2,6 +2,7 @@
 // board package's NetworkClient / NetworkClientSecure. TLS checks the server's certificate against
 // ESP-IDF's bundle of root certificates (D43).
 #ifdef ARDUINO
+#include <atomic>
 #include <NetworkClientSecure.h>
 #include <DNSServer.h>
 #include <WebServer.h>
@@ -149,7 +150,14 @@ void tlsRegion(bool on) {
 }
 void tlsStats(uint32_t &connections, uint32_t &fallbacks) { connections = conns, fallbacks = heapFallbacks; }
 
+std::atomic<bool> held{false};
+void wifiHold(bool on) { held = on; }
+
 bool wifiConnect(const char *ssid, const char *pass, uint32_t timeoutMs, char *why, int cap, int channel, const uint8_t *bssid) {
+    if (held) {
+        snprintf(why, cap, "Wi-Fi is held for the phone setup");
+        return false;
+    }
     if (!radio(true)) {
         snprintf(why, cap, "the Wi-Fi radio did not start");
         return false;
@@ -159,6 +167,11 @@ bool wifiConnect(const char *ssid, const char *pass, uint32_t timeoutMs, char *w
     WiFi.begin(ssid, pass, channel, bssid);
     uint32_t t0 = millis();
     while (WiFi.status() != WL_CONNECTED) {
+        if (held) {   // the phone setup wants the radio now (D57)
+            WiFi.disconnect();
+            snprintf(why, cap, "Wi-Fi is held for the phone setup");
+            return false;
+        }
         if (millis() - t0 > timeoutMs) {
             snprintf(why, cap, "Wi-Fi did not connect to %s within %u s (status %d)", ssid, (unsigned)(timeoutMs / 1000), (int)WiFi.status());
             WiFi.disconnect();

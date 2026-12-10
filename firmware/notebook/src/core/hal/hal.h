@@ -43,6 +43,8 @@ uint32_t radioHeap();   // what the radio took from the heap when it started (0:
 // with channel and bssid it joins that access point at once instead of scanning for the name
 bool wifiConnect(const char *ssid, const char *pass, uint32_t timeoutMs, char *why, int cap, int channel = 0, const uint8_t *bssid = nullptr);
 bool wifiConnected();
+// on: a join under way gives up at once and none starts (the phone setup needs the radio, D57)
+void wifiHold(bool on);
 bool wifiLink(uint8_t bssid[6], int &channel);    // the access point joined; false when not connected
 struct ScanEntry {
     char ssid[33];

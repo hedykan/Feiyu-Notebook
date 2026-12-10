@@ -221,6 +221,7 @@ void job(const char *) {
         hal::webStop();
         hal::apStop();
         reclaimTls();
+        wifi::hold(false);
         logs::put(logs::ERR, "setup: the hotspot did not start");
         app().invalidate();
         return;
@@ -238,6 +239,7 @@ void job(const char *) {
     hal::webStop();
     hal::apStop();
     reclaimTls();
+    wifi::hold(false);
     memset(sh.pass, 0, sizeof sh.pass);
     st = (uint8_t)State::Joining;
     app().invalidate();
@@ -257,7 +259,10 @@ const char *stateName(State s) {
 void start() {
     State s = state();
     if (s == State::Starting || s == State::On) return;
-    if (!tasks::feiyu(job, "")) st = (uint8_t)State::Failed;
+    // a join under way (up to 12 s for each saved network) gives up now and none starts: the hotspot
+    // opens at once, even while a wrong network is tried again and again (D57)
+    wifi::hold(true);
+    if (!tasks::feiyu(job, "")) st = (uint8_t)State::Failed, wifi::hold(false);
 }
 
 // closing shows at once (the screen, and the desktop harness, which waits for the setup once it is no

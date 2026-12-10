@@ -59,6 +59,7 @@ uint32_t tStart = 0, tTry = 0;   // the join's start, the last try's start (hal:
 const char *how = "";
 
 std::atomic<int> failRun{0};
+std::atomic<bool> heldNow{false};   // the phone setup has the radio (D57)
 
 bool up(int slot, const char *ssid) {
     snprintf(current, sizeof current, "%s", ssid);
@@ -120,7 +121,16 @@ void resume() {
 
 bool paused() { return pausedNow; }
 
+void hold(bool on) {
+    heldNow = on;
+    hal::wifiHold(on);
+}
+
 bool connect(char *why, int cap) {
+    if (heldNow) {
+        snprintf(why, cap, "Wi-Fi waits for the phone setup");
+        return false;
+    }
     if (pausedNow) {
         snprintf(why, cap, "a game is using the Wi-Fi's memory: it comes back when the game stops");
         return false;
@@ -150,6 +160,11 @@ bool connect(char *why, int cap) {
         bool ok = hal::wifiConnect(ssid, pass, SLOT_MS, why, cap);
         memset(pass, 0, sizeof pass);
         if (ok) return up(slot, ssid);
+        if (heldNow) {   // the phone setup came: not a failure of these networks
+            memset(pass, 0, sizeof pass);
+            st = (uint8_t)State::Off;
+            return false;
+        }
     }
     memset(pass, 0, sizeof pass);
     if (!any) {

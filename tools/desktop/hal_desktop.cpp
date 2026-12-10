@@ -61,6 +61,7 @@ uint32_t radioHeap() { return 0; }
 // no real network on the desktop: tests that script one switch this on (net::setConnFactory)
 bool desktopWifi = false;
 bool wifiConnected() { return desktopWifi; }
+void wifiHold(bool) {}
 // a 440 Hz tone at a third of full scale: the recording path has something to carry
 static uint32_t micAt = 0;
 bool micBegin(uint32_t) {
