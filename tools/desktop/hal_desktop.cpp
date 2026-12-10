@@ -194,7 +194,7 @@ private:
         const char *card = getenv("FY_CARD") && *getenv("FY_CARD") ? getenv("FY_CARD") : "build/card";
         const char *same = "none";
         for (const char *name : {"screen", "test"}) {
-            std::string path = std::string(card) + "/feiyu/tmp/look/" + name + ".png";
+            std::string path = std::string(card) + "/feiyu-notebook/tmp/look/" + name + ".png";
             std::vector<uint8_t> f;
             if (FILE *fp = fopen(path.c_str(), "rb")) {
                 uint8_t b[4096];

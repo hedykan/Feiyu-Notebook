@@ -367,7 +367,7 @@ const Cmd SYS[] = {
      "1 秒后写回 /config/settings.cfg（没插卡时只留在内存里）。",
      "set\nset language en", doSet},
     {"secret", A_SECRET, 3, cmd::HUMAN, Cat::System, 0, "设置或列出密钥（Wi-Fi、模型服务的 key）",
-     "密钥存在卡上 /feiyu/secrets/<名>，一个密钥一个文件，不在文件树里，谁都读不到（D33）；只有固件里联网的代码按名取用。"
+     "密钥存在卡上 /feiyu-notebook/secrets/<名>，一个密钥一个文件，不在文件树里，谁都读不到（D33）；只有固件里联网的代码按名取用。"
      "secret list 每个密钥一行 SECRET <名> <字节数>，不输出值；secret set 写入或替换，回 OK <名> <字节数>；"
      "secret unset 删除。只有人在串口上能用，肥鱼和卡带都不能调。用到的名字：wifi.ssid wifi.password deepseek.key "
      "qwen.key openrouter.key。",

@@ -1,5 +1,5 @@
 // The TF card, seen from the storage task (D35): the only code that touches it. Paths here are
-// card paths under our folder ("/feiyu/tmp/a.txt"); fs.h maps the file tree onto them and checks
+// card paths under our folder ("/feiyu-notebook/tmp/a.txt"); fs.h maps the file tree onto them and checks
 // permissions first. Everything except state() / bytes() runs on the storage task.
 //
 // Safe write (D38). FAT cannot rename over an existing file, so a write is:
@@ -22,12 +22,12 @@ State state();                    // any task
 const char *stateName(State s);   // starting off absent mounted failed
 uint64_t bytes();                 // capacity, 0 when not mounted
 
-constexpr const char *ROOT = "/feiyu";
+constexpr const char *ROOT = "/feiyu-notebook";   // its own folder, apart from FeiyuOS's /feiyu (D55)
 constexpr const char *TEMP_SUFFIX = ".fy-new", *OLD_SUFFIX = ".fy-old";
 bool reservedName(const char *path);   // ends in one of the suffixes
 
 // storage task only below
-void boot();                      // mount unless switched off, lay out /feiyu/, finish or drop leftovers
+void boot();                      // mount unless switched off, lay out /feiyu-notebook/, finish or drop leftovers
 void setOn(bool on);              // sd on / off: kept across reboots (hal::keepSet) and applied now
 bool usable(fs::Result &r);       // mounted; otherwise r says why
 
@@ -50,6 +50,6 @@ int readSmall(const char *path, char *out, int cap);   // a whole small file, NU
 // up to cap bytes from offset off; -1 when the file is missing or unreadable
 int readAt(const char *path, uint32_t off, char *out, int cap);
 long size(const char *path);        // bytes; -1 when missing
-void cleanup();                   // the boot's pass over /feiyu/ for X.fy-new / X.fy-old
+void cleanup();                   // the boot's pass over /feiyu-notebook/ for X.fy-new / X.fy-old
 
 }  // namespace fy::card

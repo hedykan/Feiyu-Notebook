@@ -32,11 +32,11 @@ class Card:
         self.dir = os.path.join(WORK, name)
         if os.path.isdir(self.dir):
             shutil.rmtree(self.dir)
-        os.makedirs(os.path.join(self.dir, "card", "feiyu", "tmp"))
+        os.makedirs(os.path.join(self.dir, "card", "feiyu-notebook", "tmp"))
         self.out = ""
 
     def path(self, p):   # a file tree path ("/saves/nb/x") on the desktop card
-        return os.path.join(self.dir, "card", "feiyu", p.lstrip("/"))
+        return os.path.join(self.dir, "card", "feiyu-notebook", p.lstrip("/"))
 
     def put(self, p, data):
         f = self.path(p)

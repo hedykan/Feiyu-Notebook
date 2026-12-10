@@ -1,12 +1,12 @@
 // The file tree (FOUNDATION 2.1, 3; D9-D12, D33, D35, D38). One namespace of paths for people
 // (keys, serial), the agent and cartridges; permissions are enforced here, by identity.
 //
-//   /carts /saves /agent /tmp /config /secrets   on the TF card under /feiyu/ (card path = "/feiyu" + path)
+//   /carts /saves /agent /tmp /config /secrets   on the TF card under /feiyu-notebook/ (card path = "/feiyu-notebook" + path)
 //   /docs                                         read-only manuals, generated on read (core/cmd)
 //   /sys/page /sys/screen /sys/status             virtual: generated on the front task between frames
-//   /sys/log/out /sys/log/err /sys/log/boot       virtual views of size-capped files in /feiyu/log/
+//   /sys/log/out /sys/log/err /sys/log/boot       virtual views of size-capped files in /feiyu-notebook/log/
 //
-// Nothing outside /feiyu/ on the card is ever read, listed or written.
+// Nothing outside /feiyu-notebook/ on the card is ever read, listed or written.
 //
 // Threads. Only the storage task touches the card (D35). The calls below block their caller
 // until the work is done: card work runs on the storage task, /sys/page /sys/screen /sys/status

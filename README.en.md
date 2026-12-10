@@ -61,11 +61,11 @@ The vault's own names stay Chinese in every language: the folders `日志` (logs
 ## On the card
 
 ```
-/feiyu/saves/nb/          ← the vault: open it with Obsidian
+/feiyu-notebook/saves/nb/ ← the vault: open it with Obsidian
   分类.md                 ← the category table she files by; edit it as you like
   日志/2026-12/2026-12-09.md
   笔记/<category>/<title>.md
-/feiyu/agent/nb/          ← the inbox (recordings, transcripts, states), outside the vault
+/feiyu-notebook/agent/nb/ ← the inbox (recordings, transcripts, states), outside the vault
 ```
 
 ## Download
@@ -84,7 +84,7 @@ The firmware holds no keys; enter them on the phone setup page after the first b
 
 - Both are pay-as-you-go: the account needs a balance (or a new user's free quota); without one the device reports that the call failed.
 - **Qwen must be a mainland-China Model Studio key**: the firmware calls `dashscope.aliyuncs.com`. A key from Alibaba Cloud International (Singapore, `dashscope-intl`) does not work there, and speech recognition fails. Support for the international endpoint is planned.
-- A key is shown once: copy it straight into the setup page. It is kept in plain text in `/feiyu/secrets/` on the TF card, so do not lend the card.
+- A key is shown once: copy it straight into the setup page. It is kept in plain text in `/feiyu-notebook/secrets/` on the TF card, so do not lend the card.
 
 ## Build and flash
 
