@@ -1,5 +1,6 @@
 #include "inbox.h"
 
+#include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +43,11 @@ bool readAll(const char *p, char *buf, int cap, int &n) {
     return true;
 }
 
+std::atomic<uint32_t> ver{0};
+uint32_t version() { return ver; }
+
 bool save(const Entry &e) {
+    ++ver;
     char buf[640];
     int n = 0;
     char c[2] = {0, 0};
@@ -105,6 +110,7 @@ bool load(int seq, Entry &e) {
 }
 
 bool remove(int seq) {
+    ++ver;
     char p[48];
     for (int k = 0; k < MAX_SEGS; ++k) {
         segPath(seq, k, "pcm", p, sizeof p), fs::remove(sysId(), p);

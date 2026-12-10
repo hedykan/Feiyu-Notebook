@@ -41,7 +41,6 @@ bool tlsOut = false;
 char *reader = nullptr;
 
 std::atomic<bool> queued{false}, running{false}, waiting{false};
-std::atomic<uint32_t> nChanges{0};
 uint32_t lastTry = 0;
 char act[64] = "";
 std::atomic<uint8_t> ph{0};   // Phase
@@ -357,9 +356,11 @@ void tick(uint32_t now) {
 bool busy() { return queued || running; }
 const char *activity() { return act; }
 Phase phase() { return (Phase)ph.load(); }
-uint32_t changes() { return nChanges; }
+// D48: a round waiting for the network said "等网络" again every 13-28 s; counted as an inbox change, it
+// sent the home page to list the inbox and scan the todos again each time (2.5 s of the card), and a
+// recording started then stood at 0.0 s
+uint32_t changes() { return inbox::version(); }
 void changed() {
-    ++nChanges;
     Event ev;
     ev.type = Ev::Redraw;
     app().bus.post(ev);

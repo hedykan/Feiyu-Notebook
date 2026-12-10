@@ -13,6 +13,7 @@ void begin();                      // after App::begin: the task and its buffers
 bool start();                      // front task: record while the talk key is held; false when busy
 void setHeld(bool held);           // front task, every frame: the talk key (G0 or Tab) is down
 bool recording();
+bool live();                       // the microphone gives sound (before: getting ready, D48)
 uint32_t ms();                     // so far
 uint32_t heldMs();                 // how long the talk key was (or is) down: under MIN_MS it is a tap, whatever was recorded
 int level();                       // 0..5, the last ~0.1 s

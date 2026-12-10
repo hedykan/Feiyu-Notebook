@@ -22,6 +22,20 @@ public:
         return true;
     }
 
+    // ahead of the rest (a job that cannot wait its turn)
+    bool pushFront(const T &v) {
+        {
+            os::Lock g(m_);
+            if (count_ == N) return false;
+            head_ = (head_ + N - 1) % N;
+            items_[head_] = v;
+            count_++;
+            if (count_ > peak_) peak_ = count_;
+        }
+        ready_.give();
+        return true;
+    }
+
     bool tryPop(T &out) {
         os::Lock g(m_);
         if (!count_) return false;

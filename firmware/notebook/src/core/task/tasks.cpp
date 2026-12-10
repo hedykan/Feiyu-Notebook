@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "../text/text.h"
 #include "tasks.h"
 
@@ -83,6 +84,9 @@ bool fits(const char *arg) { return !arg || strlen(arg) < (size_t)JOB_ARG; }
 bool feiyu(JobFn fn, const char *arg) { return post(feiyuInbox, fn, arg); }
 bool storage(JobFn fn, const char *arg) { return post(storageInbox, fn, arg); }
 
+char firstName[16] = "";   // the task whose storage waits go first (one: the recording)
+void storageFirst() { snprintf(firstName, sizeof firstName, "%s", os::currentName()); }
+
 bool storageWait(void (*fn)(void *), void *ctx) {
     os::Signal done;
     Job j;
@@ -93,7 +97,8 @@ bool storageWait(void (*fn)(void *), void *ctx) {
     j.arg[0] = 0;
     count(1);
     int tries = 0;
-    while (!storageInbox.push(j)) {
+    const bool first = firstName[0] && !strcmp(os::currentName(), firstName);
+    while (!(first ? storageInbox.pushFront(j) : storageInbox.push(j))) {
         if (++tries > 5000) {
             count(-1);
             return false;

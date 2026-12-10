@@ -44,6 +44,7 @@ struct Entry {
 
 bool load(int seq, Entry &e);
 bool save(const Entry &e);
+uint32_t version();                 // moves with every entry saved or removed: the lists read again (D48)
 bool remove(int seq);              // the entry and its pieces (a recording too short to keep)
 int newSeq();                      // the next number, kept across boots
 void floorSeq(int seq);            // numbers go on above seq (NVS lost while the card kept its entries)

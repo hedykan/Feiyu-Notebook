@@ -208,7 +208,7 @@ public:
         return true;
     }
     void build(App &, NodeList &n) override {
-        if (worker::changes() != seen && !rowsLoading) {
+        if (worker::changes() != seen && !rowsLoading && !rec::recording()) {   // not while recording: the card is its (D48)
             seen = worker::changes();
             rowsLoading = true;
             if (!tasks::storage(loadRows, "")) rowsLoading = false;
@@ -1044,7 +1044,8 @@ public:
     bool onBack(App &) override { return true; }
     void build(App &, NodeList &n) override {
         char s[64];
-        snprintf(s, sizeof s, tr("在听 %u.%u 秒 · 第 %d 段", "Listening %u.%u s · part %d"), (unsigned)(rec::ms() / 1000), (unsigned)(rec::ms() / 100 % 10), rec::piece() + 1);
+        if (!rec::live()) snprintf(s, sizeof s, "%s", tr("准备录音…", "Getting ready…"));   // the microphone not on yet (D48)
+        else snprintf(s, sizeof s, tr("在听 %u.%u 秒 · 第 %d 段", "Listening %u.%u s · part %d"), (unsigned)(rec::ms() / 1000), (unsigned)(rec::ms() / 100 % 10), rec::piece() + 1);
         n.add("rec.state", Role::Status, s);
     }
     void draw(App &a, Gfx &g, const NodeList &) override {
@@ -1340,12 +1341,13 @@ public:
         return true;
     }
     void build(App &, NodeList &n) override {
-        if (vaultSeen != vaultVer + worker::changes() && !todosLoading) {   // a note written, or she edited one
+        // not while recording: the card is the recording's (D48); its end draws the page again
+        if (vaultSeen != vaultVer + worker::changes() && !todosLoading && !rec::recording()) {   // a note written, or she edited one
             vaultSeen = vaultVer + worker::changes();
             todosLoading = true;
             if (!tasks::storage(loadTodos, "")) todosLoading = false;
         }
-        if (worker::changes() != seenRows && !rowsLoading) {   // the inbox's latest
+        if (worker::changes() != seenRows && !rowsLoading && !rec::recording()) {   // the inbox's latest
             seenRows = worker::changes();
             rowsLoading = true;
             if (!tasks::storage(loadRows, "")) rowsLoading = false;

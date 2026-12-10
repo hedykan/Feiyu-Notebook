@@ -23,6 +23,7 @@ static_assert(lgfx::swap565(0xff, 0x6b, 0x7d) == rgb(0xff6b7d), "frame byte orde
 
 static os::Mutex consoleM;   // lines from different tasks never interleave
 static bool radioOn_ = false;
+static void micPrime();   // below, with the microphone
 
 void begin() {
     Serial.begin(115200);
@@ -32,6 +33,7 @@ void begin() {
     enableLoopWDT();   // the front task's watchdog (D39): a front loop stuck for 5 s reboots, reset=task_wdt
     auto cfg = M5.config();
     M5Cardputer.begin(cfg, true);
+    micPrime();
     M5Cardputer.Display.setRotation(1);
     // the panel's SPI at 80 MHz (D122): a full frame 13.3 -> 6.8 ms, so a scrolling game's
     // frame is torn half as long (the panel's tearing signal is not wired). The clock is 80 MHz / n:
@@ -334,10 +336,35 @@ void setBrightness(int level) { M5Cardputer.Display.setBrightness((uint8_t)(leve
 void setVolume(int level) { M5Cardputer.Speaker.setVolume((uint8_t)(level < 0 ? 0 : level > 255 ? 255 : level)); }
 
 static uint32_t micRate = 16000;
+// M5Unified remembers the rate it last restarted the microphone at (_rec_sample_rate), 0 until it has:
+// so the first record() after boot found 0 != the rate and ended and began the microphone again, with
+// the heap at 12 KB once Wi-Fi was up; its reading then never started and the recording stood at 0.0 s,
+// the first one after each boot (D48, 12-10). Once at boot, the heap whole, it is begun and restarted
+// at the rate the notebook records at, and ended: later begins find the rate and restart nothing
+static void micPrime() {
+    if (M5Cardputer.Speaker.isEnabled()) M5Cardputer.Speaker.end();   // they share the I2S bus
+    if (M5Cardputer.Mic.begin()) M5Cardputer.Mic.record((int16_t *)nullptr, 0, micRate);
+    M5Cardputer.Mic.end();
+}
+// M5Unified's Mic.begin() does not look at whether its reading task was made: with no block left for
+// the task's stack (~2.7 KB) it says yes, the task never runs, and the second record() waits forever
+// for a slot only that task frees (2026-12-10: a recording stuck at 0.0 s, the heap at 12 KB with
+// Wi-Fi up). So the task is looked for, and without it the microphone is ended again: a recording
+// that fails says so, and the I2S driver's buffers go back to the heap
 bool micBegin(uint32_t rate) {
     if (M5Cardputer.Speaker.isEnabled()) M5Cardputer.Speaker.end();   // they share the I2S bus
     micRate = rate;
-    return M5Cardputer.Mic.begin();
+    // its reading task on core 1 with the front task (priority 1, below it), off core 0's Wi-Fi and the
+    // feiyu task (D48); callers begin it from core 1 too: the I2S interrupt is set up there
+    auto cfg = M5Cardputer.Mic.config();
+    cfg.task_pinned_core = 1;
+    M5Cardputer.Mic.config(cfg);
+    const int before = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), largest = heapLargest();
+    bool ok = M5Cardputer.Mic.begin() && xTaskGetHandle("mic_task");
+    logs::put(logs::OUT, "MIC begin ok=%d took=%d free=%d largest=%d", (int)ok,
+              before - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), before, largest);
+    if (!ok) M5Cardputer.Mic.end();
+    return ok;
 }
 bool micQueue(int16_t *buf, size_t n) { return M5Cardputer.Mic.record(buf, n, micRate); }
 int micBusy() { return (int)M5Cardputer.Mic.isRecording(); }

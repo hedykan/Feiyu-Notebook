@@ -13,6 +13,7 @@
 #include "../core/hal/hal.h"
 #include "../core/hal/os.h"
 #include "../core/mem/mem.h"
+#include "../core/task/tasks.h"
 #include "inbox.h"
 #include "worker.h"
 
@@ -27,7 +28,7 @@ constexpr int FADE = 64;       // the first samples kept fade in (no click)
 
 int16_t *buf = nullptr;        // 2 x HALF, from the voice block (the agent's, unused here), taken once
 os::Signal go;
-std::atomic<bool> busy{false}, held{false};
+std::atomic<bool> busy{false}, held{false}, isLive{false};
 std::atomic<uint32_t> recMs{0}, perPiece{120000};
 std::atomic<int> lvl{0}, pieceNo{0};
 std::atomic<uint32_t> downAt{0}, upAt{0};   // the talk key: a tap is told by the clock (the first half is 128 ms of samples, more on the desktop)
@@ -37,6 +38,29 @@ std::atomic<uint32_t> noteMs{0};
 void setNote(const char *s) {
     snprintf(noteText, sizeof noteText, "%s", s);
     noteMs = hal::ms() | 1;
+}
+
+constexpr int16_t MARK = 0x7FF7;   // a sample the microphone's warm-up all but never leaves
+bool heard(const volatile int16_t *last, uint32_t ms) {
+    uint32_t t0 = hal::ms();
+    while ((last[0] == MARK && last[-1] == MARK) || hal::micBusy())
+        if (hal::ms() - t0 > ms) return false;
+        else os::sleepMs(2);
+    return true;
+}
+
+// D48: now and then (the first recording after a boot, every time on 12-10) the microphone's I2S gives
+// nothing at all: its task reads, each read times out after 100 ms, and a buffer takes minutes; its end
+// waits for that. Begun again it answers. So two samples are asked for first: back at once when it
+// answers, in at most ~400 ms when it does not, the task then idle and its end quick
+constexpr int MIC_TRIES = 3, PROBE = 2;
+bool answers() {
+    buf[0] = buf[1] = MARK;
+    if (!hal::micQueue(buf, PROBE)) return false;
+    if (heard(buf + PROBE - 1, 300)) return true;
+    uint32_t t0 = hal::ms();
+    while (hal::micBusy() && hal::ms() - t0 < 1500) os::sleepMs(5);   // the probe ends (timed-out reads)
+    return false;
 }
 
 bool waitFilled(int below, uint32_t ms) {
@@ -55,6 +79,7 @@ void say(const char *f, int a, int b, uint32_t c) {
 
 // the recording task: one recording per start()
 void run(void *) {
+    tasks::storageFirst();   // its card writes go ahead of the pages' (D48)
     for (;;) {
         go.take(os::FOREVER);
         inbox::Entry e;
@@ -64,8 +89,20 @@ void run(void *) {
         bool ok = inbox::save(e);
         char p[48], why[96] = "";
         if (!ok) snprintf(why, sizeof why, "could not write the inbox entry");
-        if (ok && !hal::micBegin(RATE)) ok = false, snprintf(why, sizeof why, "the microphone did not start");
-        if (ok && (!hal::micQueue(buf, WARMUP) || !waitFilled(1, 1000))) ok = false, snprintf(why, sizeof why, "the microphone gave nothing");
+        int tries = 0;
+        bool on = false;
+        while (ok && !on && tries < MIC_TRIES) {   // begun again when it does not answer (D48)
+            ++tries;
+            if (!hal::micBegin(RATE)) ok = false, snprintf(why, sizeof why, "the microphone did not start");
+            else if (!(on = answers())) hal::micEnd();
+        }
+        if (ok && !on) ok = false, snprintf(why, sizeof why, "the microphone gave nothing (%d tries)", tries);
+        if (tries > 1) say("NB rec mic tries=%d answered=%d ms=%u", tries, (int)on, 0);
+        // the microphone's task has taken the warm-up when its last two samples are no longer the mark; until it
+        // runs, its "busy" says 0 (D48: on 12-10 it never did, and the next queue waited forever)
+        for (int i = 0; i < WARMUP; ++i) buf[i] = MARK;
+        if (ok && (!hal::micQueue(buf, WARMUP) || !heard(buf + WARMUP - 1, 1000))) ok = false, snprintf(why, sizeof why, "the microphone gave nothing");
+        if (ok) isLive = true;
         int16_t *half[2] = {buf, buf + HALF};
         if (ok) hal::micQueue(half[0], HALF), hal::micQueue(half[1], HALF);
         say("NB rec start seq=%d piece=%d ms=%u", e.seq, 0, 0);
@@ -104,7 +141,7 @@ void run(void *) {
             cur ^= 1;
         }
         hal::micEnd();
-        lvl = 0;
+        lvl = 0, isLive = false;
         e.ms = samples * 1000 / RATE;
         e.segs = samples ? k + 1 : 0;
         if (!ok) {
@@ -134,7 +171,8 @@ void begin() {
     // resets at every question (a recording made while she works would be written over)
     Arena &ar = mem::arena(mem::GAME);
     buf = static_cast<int16_t *>(ar.alloc(HALF * 2 * sizeof(int16_t)));
-    if (!buf || os::spawn({"nbrec", run, nullptr, 6 * 1024, -1, 2}) < 0) consoleWrite("ERR nb: no recording task");
+    // core 1, away from Wi-Fi and the feiyu task (D48): the microphone's interrupt and task go with it
+    if (!buf || os::spawn({"nbrec", run, nullptr, 6 * 1024, 1, 2}) < 0) consoleWrite("ERR nb: no recording task");
 }
 
 bool start() {
@@ -152,6 +190,7 @@ void setHeld(bool h) {
 }
 uint32_t heldMs() { return (upAt ? upAt.load() : hal::ms()) - downAt; }
 bool recording() { return busy; }
+bool live() { return isLive; }
 uint32_t ms() { return recMs; }
 int level() { return lvl; }
 int piece() { return pieceNo; }
