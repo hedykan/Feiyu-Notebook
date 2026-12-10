@@ -24,6 +24,7 @@
 #include "../core/fs/fs.h"
 #include "../core/net/setup.h"
 #include "worker.h"
+#include "guide.h"
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -296,6 +297,7 @@ void registerNotebook() {
     talk::begin();
     registerPages();
     cmd::addTable(CMDS, sizeof CMDS / sizeof CMDS[0]);
+    guide::registerCommands();
 }
 
 void afterBegin() {

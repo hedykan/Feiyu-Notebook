@@ -58,9 +58,12 @@ void remember(int slot) {
 uint32_t tStart = 0, tTry = 0;   // the join's start, the last try's start (hal::ms)
 const char *how = "";
 
+std::atomic<int> failRun{0};
+
 bool up(int slot, const char *ssid) {
     snprintf(current, sizeof current, "%s", ssid);
     st = (uint8_t)State::Up;
+    failRun = 0;
     remember(slot);
     logs::put(logs::OUT, "wifi: up on %s (%s) in %u ms, %u ms the last try", ssid, how, (unsigned)(hal::ms() - tStart),
               (unsigned)(hal::ms() - tTry));
@@ -156,8 +159,11 @@ bool connect(char *why, int cap) {
         return false;
     }
     st = (uint8_t)State::Failed;
+    failRun++;
     return false;
 }
+
+int failures() { return failRun; }
 
 void connectLater() {
     if (queued) return;
