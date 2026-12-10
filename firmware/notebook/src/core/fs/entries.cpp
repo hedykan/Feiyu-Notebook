@@ -1,6 +1,5 @@
 #include "entries.h"
 
-#include <memory>
 #include <new>
 
 #include <stdarg.h>
@@ -73,49 +72,6 @@ Result listAll(const Id &id, const char *path, Entries &sink) {
         snprintf(r.why, sizeof r.why, "%s: %s", path, sink.err);
     }
     return r;
-}
-
-Entry *listHeap(const Id &id, const char *path, int &n, Result &r) {
-    n = 0;
-    // the sinks on the heap: each holds a line and an error (~350 bytes), and this runs on the storage
-    // task under FatFS (check's size table ran its 8 KB over, 11-25)
-    struct Count : Entries {
-        int n = 0;
-        bool entry(const char *, bool, uint32_t) override { return ++n, true; }
-    };
-    int counted;
-    {
-        std::unique_ptr<Count> count(new (std::nothrow) Count());
-        if (!count) {
-            r.err = Err::Busy;
-            snprintf(r.why, sizeof r.why, "%s: no memory to list it", path);
-            return nullptr;
-        }
-        r = listAll(id, path, *count);
-        if (!r.ok()) return nullptr;
-        counted = count->n;
-    }
-    size_t bytes = sizeof(Entry) * (size_t)(counted ? counted : 1);
-    Entry *e = static_cast<Entry *>(malloc(bytes));
-    if (!e) {
-        r.err = Err::Busy;
-        snprintf(r.why, sizeof r.why, "%s: not enough memory to list its %d entries (%u bytes)", path, counted, (unsigned)bytes);
-        return nullptr;
-    }
-    std::unique_ptr<Folder> f(new (std::nothrow) Folder(e, counted));
-    if (!f) {
-        free(e);
-        r.err = Err::Busy;
-        snprintf(r.why, sizeof r.why, "%s: no memory to list it", path);
-        return nullptr;
-    }
-    r = listAll(id, path, *f);   // an entry added between the two: "more than", said
-    if (!r.ok()) {
-        free(e);
-        return nullptr;
-    }
-    n = f->n;
-    return e;
 }
 
 }  // namespace fy::fs

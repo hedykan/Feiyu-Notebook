@@ -1,6 +1,6 @@
 // Phone setup (D92): the console opens a WPA2 hotspot (FEIYU-XXXX, a fresh 8-digit password) and
-// a web page on it (a captive portal: phones open it themselves), shown as two QR codes on its
-// screen (join the hotspot, then open the page). The page sets the Wi-Fi networks (the ones around
+// a web page on it (a captive portal: phones open it themselves), shown as QR codes on its
+// screen, one at a time (join the hotspot, then open the page: D56). The page sets the Wi-Fi networks (the ones around
 // listed) and the keys (DeepSeek, Qwen, PixelLab; written, never read back: only their last four
 // characters show). The hotspot closes on 完成 (the page or the console) or after IDLE_MS without a
 // request; then the console joins Wi-Fi with what was set. It all runs on the feiyu task (the card
@@ -13,8 +13,8 @@
 namespace fy::setup {
 
 constexpr uint32_t IDLE_MS = 10 * 60 * 1000;
-enum class State : uint8_t { Off, Starting, On, Joining, Failed };
-const char *stateName(State s);   // off starting on joining failed
+enum class State : uint8_t { Off, Starting, On, Joining, Restarting, Failed };
+const char *stateName(State s);   // off starting on joining restarting failed
 
 void start();   // front task: opens the hotspot (on the feiyu task)
 void stop();    // front task: closes it; Wi-Fi is joined after

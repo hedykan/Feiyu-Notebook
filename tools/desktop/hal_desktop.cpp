@@ -49,6 +49,8 @@ int freeHeap() { return -1; }
 int heapLargest() { return -1; }
 int heapMinFree() { return -1; }
 void *allocRegion(size_t bytes) { return aligned_alloc(8, (bytes + 7) & ~(size_t)7); }
+void freeRegion(void *p) { free(p); }
+void restart() { writeLine("RESTART"); }   // the device starts again; here the run goes on
 bool radio(bool on) {
     radioOn_ = on;
     return true;
@@ -59,6 +61,7 @@ uint32_t radioHeap() { return 0; }
 // no real network on the desktop: tests that script one switch this on (net::setConnFactory)
 bool desktopWifi = false;
 bool wifiConnected() { return desktopWifi; }
+void wifiHold(bool) {}
 // a 440 Hz tone at a third of full scale: the recording path has something to carry
 static uint32_t micAt = 0;
 bool micBegin(uint32_t) {
@@ -71,6 +74,7 @@ bool micQueue(int16_t *buf, size_t n) {
 }
 int micBusy() { return 0; }
 void micEnd() {}
+void tlsRegion(bool) {}
 void tlsStats(uint32_t &connections, uint32_t &heapFallbacks) { connections = heapFallbacks = 0; }
 bool wifiConnect(const char *, const char *, uint32_t, char *why, int cap, int, const uint8_t *) {
     if (!desktopWifi) snprintf(why, cap, "no Wi-Fi on the desktop harness");

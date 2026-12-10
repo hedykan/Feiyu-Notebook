@@ -467,14 +467,25 @@ void App::endTurn() {
     tr_.pic = nullptr;
 }
 
+// the turn's picture in 8-bit colour (D56): 3.6 KB instead of 7.2, so it fits the heap's largest
+// piece after the phone setup (5 KB); it moves and fades for a third of a second
+static uint8_t to332(uint16_t c) {   // rgb() order in, RGB332 out
+    uint16_t x = swap16(c);
+    return (uint8_t)((x >> 13) << 5 | ((x >> 8) & 7) << 2 | ((x >> 3) & 3));
+}
+static uint16_t from332(uint8_t b) {
+    int r = (b >> 5) * 31 / 7, g = ((b >> 2) & 7) * 63 / 7, bl = (b & 3) * 31 / 3;
+    return swap16((uint16_t)(r << 11 | g << 5 | bl));
+}
+
 void App::setPortrait(bool on) {
     if (on == portrait()) return;
     endTurn();
     tr_.picW = W / PIC, tr_.picH = H / PIC;
-    tr_.pic = static_cast<uint16_t *>(malloc((size_t)tr_.picW * tr_.picH * sizeof(uint16_t)));
+    tr_.pic = static_cast<uint8_t *>(malloc((size_t)tr_.picW * tr_.picH));
     if (tr_.pic)
         for (int y = 0; y < tr_.picH; ++y)
-            for (int x = 0; x < tr_.picW; ++x) tr_.pic[y * tr_.picW + x] = S.get(x * PIC + 1, y * PIC + 1);
+            for (int x = 0; x < tr_.picW; ++x) tr_.pic[y * tr_.picW + x] = to332(S.get(x * PIC + 1, y * PIC + 1));
     int w = W;
     W = H, H = w;
     hal::setPortrait(on);
@@ -508,7 +519,7 @@ void App::drawTurn(float k) {
         float du = c / s, dv = -sn / s;
         for (int x = 0; x < W; ++x, u += du, v += dv) {
             if (u < 0 || v < 0 || u >= ow || v >= oh) continue;
-            uint16_t old = tr_.pic[(int)(v / PIC) * tr_.picW + (int)(u / PIC)];
+            uint16_t old = from332(tr_.pic[(int)(v / PIC) * tr_.picW + (int)(u / PIC)]);
             int i = y * W + x;
             S.put(i, S.ink(fade >= 16 ? old : blend(S.get(i), old, fade)));
         }

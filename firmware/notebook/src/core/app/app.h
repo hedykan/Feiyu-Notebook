@@ -67,7 +67,7 @@ public:
     bool replace(const char *route);   // swap the top page (boot -> home)
     void back();
     // portrait or landscape (D24): W and H swap, the panel turns, and the old screen turns into the
-    // new one (a third-size picture of it, ~7 KB of heap while it moves). Front task.
+    // new one (a third-size picture of it in 8-bit colour, 3.6 KB of heap while it moves, D56). Front task.
     void setPortrait(bool on);
     void system(SysAction act, const KeyEvent &k);   // a system key's action (SYSTEM_KEYS)
     Page *top() const { return depth_ ? stack_[depth_ - 1] : nullptr; }
@@ -132,7 +132,7 @@ private:
         uint32_t t0 = 0, dur = 0;
         Page *from[6] = {};
         int fromDepth = 0;
-        uint16_t *pic = nullptr;   // TR_TURN: the old screen at a third, picW x picH
+        uint8_t *pic = nullptr;    // TR_TURN: the old screen at a third, picW x picH, RGB332
         int picW = 0, picH = 0, dir = 1;
     } tr_;
     void endTurn();

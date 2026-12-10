@@ -1,3 +1,5 @@
+#include "net.h"
+#include "../mem/mem.h"
 #include "setup.h"
 #include "../limits.h"
 
@@ -67,10 +69,10 @@ button.ghost{background:transparent;color:var(--dim);border:1px solid var(--line
 </main><script>
 const L={zh:{title:'肥鱼笔记本 · 设置',net:'网络',pw:'密码',saveNet:'保存这个网络',rescan:'重新扫描',later:'保存后不会马上切换：点最下面的「完成」，笔记本再去连。',keys:'密钥',done:'完成',
  manual:'或手动输入网络名',pwHint:'开放网络留空',del:'删除',none:'还没有保存的网络',pick:'选择附近的网络…',open:'（开放）',isSet:'已设置 …',notSet:'未设置',paste:'粘贴新的密钥',save:'保存',
- needNet:'先选或输入网络名',saved:'已保存',scanning:'扫描中…',bye:'好了，笔记本关掉热点去连 Wi-Fi 了。这个页面可以关掉了。'},
+ needNet:'先选或输入网络名',saved:'已保存',scanning:'扫描中…',bye:'好了，笔记本关掉热点，改过设置会重启一下再去连 Wi-Fi。这个页面可以关掉了。'},
  en:{title:'Feiyu Notebook · Settings',net:'Network',pw:'Password',saveNet:'Save this network',rescan:'Scan again',later:'Nothing changes until you tap Done below: then the notebook joins.',keys:'Keys',done:'Done',
  manual:'or type a network name',pwHint:'empty for an open network',del:'Remove',none:'No networks saved yet',pick:'Pick a network nearby…',open:' (open)',isSet:'set …',notSet:'not set',paste:'paste a new key',save:'Save',
- needNet:'Pick or type a network first',saved:'Saved',scanning:'Scanning…',bye:'Done: the notebook closed its hotspot and is joining Wi-Fi. You can close this page.'}};
+ needNet:'Pick or type a network first',saved:'Saved',scanning:'Scanning…',bye:'Done: the notebook closed its hotspot; with settings changed it restarts, then joins Wi-Fi. You can close this page.'}};
 let t=L.zh;
 const $=i=>document.getElementById(i);
 const enc=o=>Object.entries(o).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
@@ -175,6 +177,39 @@ void state(hal::WebRes &res) {
     res.body = reply;
 }
 
+// The hotspot's memory (D56): with Wi-Fi up the heap has ~17 KB, the hotspot, its DHCP, DNS and the
+// web server take ~14 KB and a phone's WPA2 handshake more (measured: 3.3 KB left, phones could not
+// join). TLS is idle meanwhile, so its region is lent to the heap: after the scan (the radio's own
+// memory is taken by then, outside it) and the hotspot is up (what it keeps too) until it is closed, then taken back before Wi-Fi
+// is joined. Not taken back (something the setup made still sits in it): the device restarts, once
+// no recording is under way.
+std::atomic<bool> changed{false};   // a network or a key saved or removed this time (D58)
+
+void lendTls() {
+    // no connection open (requests run on this task: none is under way), nothing of TLS in the region
+    if (!net::dropKept() || mem::arena(mem::TLS).used()) return;
+    hal::tlsRegion(false);
+    if (!mem::lend(mem::TLS)) hal::tlsRegion(true);
+}
+
+// once no recording is under way (60 s at most), and the log line is on the card
+void restartSoon() {
+    for (int i = 0; i < 600 && hal::micBusy() > 0; ++i) os::sleepMs(100);
+    os::sleepMs(1500);
+    hal::restart();
+}
+
+void reclaimTls() {
+    if (!mem::lent(mem::TLS)) return;
+    if (mem::reclaim(mem::TLS)) {
+        hal::tlsRegion(true);
+        return;
+    }
+    logs::put(logs::ERR, "setup: the TLS region could not be taken back (free %d, largest %d): restarting", hal::freeHeap(),
+              hal::heapLargest());
+    restartSoon();
+}
+
 void job(const char *) {
     stopAsked = false;
     st = (uint8_t)State::Starting;
@@ -183,9 +218,18 @@ void job(const char *) {
     snprintf(sh.ssid, sizeof sh.ssid, "FEIYU-%04X", hal::chipTail());
     snprintf(sh.pass, sizeof sh.pass, "%08u", (unsigned)(hal::random32() % 100000000u));
     sh.clients = 0, sh.last[0] = 0;
-    if (!hal::apStart(sh.ssid, sh.pass, sh.ip, sizeof sh.ip) || !hal::webStart(handle, nullptr)) {
+    changed = false;
+    // the hotspot first, then the lend: what it keeps while it is up (its interface, its DHCP) is
+    // made outside the region, so the region comes back whole once the rest is closed
+    bool up = hal::apStart(sh.ssid, sh.pass, sh.ip, sizeof sh.ip);
+    if (up) lendTls();
+    if (!up || !hal::webStart(handle, nullptr)) {
         st = (uint8_t)State::Failed;
         memset(sh.pass, 0, sizeof sh.pass);
+        hal::webStop();
+        hal::apStop();
+        reclaimTls();
+        wifi::hold(false);
         logs::put(logs::ERR, "setup: the hotspot did not start");
         app().invalidate();
         return;
@@ -203,6 +247,16 @@ void job(const char *) {
     hal::webStop();
     hal::apStop();
     memset(sh.pass, 0, sizeof sh.pass);
+    // something saved: a clean start with it (D58): the heap whole again, Wi-Fi and the keys read
+    // anew; nothing saved: the region back, no restart
+    if (changed) {
+        st = (uint8_t)State::Restarting;
+        app().invalidate();
+        logs::put(logs::OUT, "setup: settings saved: restarting");
+        restartSoon();   // on the desktop it returns: joined as below
+    }
+    reclaimTls();
+    wifi::hold(false);
     st = (uint8_t)State::Joining;
     app().invalidate();
     char why[112];
@@ -214,14 +268,17 @@ void job(const char *) {
 }  // namespace
 
 const char *stateName(State s) {
-    static const char *const N[] = {"off", "starting", "on", "joining", "failed"};
+    static const char *const N[] = {"off", "starting", "on", "joining", "restarting", "failed"};
     return N[(int)s];
 }
 
 void start() {
     State s = state();
     if (s == State::Starting || s == State::On) return;
-    if (!tasks::feiyu(job, "")) st = (uint8_t)State::Failed;
+    // a join under way (up to 12 s for each saved network) gives up now and none starts: the hotspot
+    // opens at once, even while a wrong network is tried again and again (D57)
+    wifi::hold(true);
+    if (!tasks::feiyu(job, "")) st = (uint8_t)State::Failed, wifi::hold(false);
 }
 
 // closing shows at once (the screen, and the desktop harness, which waits for the setup once it is no
@@ -263,6 +320,7 @@ void handle(const hal::WebReq &rq, hal::WebRes &res, void *) {
             char m[64];
             snprintf(m, sizeof m, tr("Wi-Fi %.32s 已保存", "Wi-Fi %.32s saved"), a);
             note(m);
+            changed = true;
         }
         return ok(res, good, why);
     }
@@ -273,6 +331,7 @@ void handle(const hal::WebReq &rq, hal::WebRes &res, void *) {
             char m[64];
             snprintf(m, sizeof m, tr("Wi-Fi %.32s 已删除", "Wi-Fi %.32s removed"), a);
             note(m);
+            changed = true;
         }
         return ok(res, good, "no such network");
     }
@@ -297,6 +356,7 @@ void handle(const hal::WebReq &rq, hal::WebRes &res, void *) {
             char m[64];
             snprintf(m, sizeof m, tr("%s 密钥已保存", "%s key saved"), k->label());
             note(m);
+            changed = true;
         }
         return ok(res, good, why);
     }

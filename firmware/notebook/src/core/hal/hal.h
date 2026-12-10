@@ -34,6 +34,8 @@ int freeHeap();                                    // bytes, -1 when unknown
 int heapLargest();                                 // largest free block, bytes, -1 when unknown
 int heapMinFree();                                 // lowest free heap since boot, -1 when unknown
 void *allocRegion(size_t bytes);                   // 8-byte aligned internal RAM for a memory region
+void freeRegion(void *p);                          // a region's memory back to the heap (lent, D56)
+void restart();                                    // reboot the device
 bool radio(bool on);                               // Wi-Fi radio on (station mode, not connected) or off
 bool radioOn();
 uint32_t radioHeap();   // what the radio took from the heap when it started (0: off; the net reserve, D36)
@@ -41,6 +43,8 @@ uint32_t radioHeap();   // what the radio took from the heap when it started (0:
 // with channel and bssid it joins that access point at once instead of scanning for the name
 bool wifiConnect(const char *ssid, const char *pass, uint32_t timeoutMs, char *why, int cap, int channel = 0, const uint8_t *bssid = nullptr);
 bool wifiConnected();
+// on: a join under way gives up at once and none starts (the phone setup needs the radio, D57)
+void wifiHold(bool on);
 bool wifiLink(uint8_t bssid[6], int &channel);    // the access point joined; false when not connected
 struct ScanEntry {
     char ssid[33];
@@ -69,6 +73,9 @@ using WebFn = void (*)(const WebReq &rq, WebRes &res, void *ctx);
 bool webStart(WebFn fn, void *ctx);
 void webPoll();
 void webStop();
+// TLS allocations go to the TLS region (on) or to the heap (off: the region is lent, D56). Off only
+// with no TLS connection open
+void tlsRegion(bool on);
 void tlsStats(uint32_t &connections, uint32_t &heapFallbacks);   // TLS connections opened, and their allocations that went to the heap (the TLS region full)
 void wifiDisconnect();
 void netBegin();                                   // the hal's sockets become the network's (net::setConnFactory)

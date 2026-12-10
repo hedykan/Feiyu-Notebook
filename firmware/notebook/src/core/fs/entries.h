@@ -46,8 +46,5 @@ struct Folder : Entries {
 // path named), so "ok" means every entry was taken
 Result listAll(const Id &id, const char *path, Entries &sink);
 
-// all of a folder's entries on the heap (counted first, so no limit but the memory); nullptr when
-// r is not ok (n is 0 for an empty folder, which still returns an allocation). free() the result.
-Entry *listHeap(const Id &id, const char *path, int &n, Result &r);
 
 }  // namespace fy::fs
