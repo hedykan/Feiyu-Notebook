@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <atomic>
+#include <new>
 
 #include "../core/ui/i18n.h"
 #include "../core/app/app.h"
@@ -23,7 +24,8 @@ namespace fy::nb::worker {
 
 namespace {
 
-// ---- the work region (mem::WORK) and the reading text (mem::READ), carved at boot (docs/11)
+// ---- the work region (mem::WORK), taken from the heap while an entry is organised (D59), and the
+// reading text (mem::READ), carved at boot (docs/11)
 // Requests are sent as they are put together (helper.cpp), so none is held here. The words of the
 // entry being organised are read while its request is sent; the model's reply then lands over them
 // (the items point into it until they are written). A piece's reply lands there too.
@@ -32,15 +34,54 @@ constexpr int WORDS = 6 * 1024;       // the words of the entry being organised 
 constexpr int SCRATCH = book::SCRATCH;   // the notebook's (recents, the log, a note); an error reply; a piece's audio
 constexpr int READER = (int)mem::READ_BYTES;
 static_assert(WORDS <= TEXT, "the words fit where the reply lands");
+// four pieces taken from the heap one by one, the largest first (D59): the heap, with Wi-Fi up, has
+// room for them but seldom 27 KB in one piece
 struct Block {
-    char text[TEXT];
-    char scratch[SCRATCH];
-    Recent rec[MAX_RECENT];
-    Items items;
+    char *text;
+    char *scratch;
+    Recent *rec;
+    Items *items;
 };
+constexpr uint32_t WORK_NEED = TEXT + SCRATCH + sizeof(Recent) * MAX_RECENT + sizeof(Items);
+static_assert(WORK_NEED <= mem::WORK_BYTES, "the inbox work fits its budget");
+Block work{};
 Block *blk = nullptr;
-static_assert(sizeof(Block) <= mem::WORK_BYTES, "the inbox work fits its region");
 char *reader = nullptr;
+bool ready = false;   // begun: the reading text is there and the inbox counted
+
+// the work region held while a job uses it (the feiyu task only: a round, nb note, a search; nb note
+// and a search run inside her turn, so they nest)
+int depth = 0;
+void freeWork() {
+    void *p[] = {work.text, work.scratch, work.rec, work.items};
+    for (void *q : p)
+        if (q) hal::freeRegion(q);
+    work = Block{};
+}
+bool hold() {
+    if (depth++) return true;
+    work.text = static_cast<char *>(hal::allocRegion(TEXT));
+    work.scratch = static_cast<char *>(hal::allocRegion(SCRATCH));
+    work.rec = static_cast<Recent *>(hal::allocRegion(sizeof(Recent) * MAX_RECENT));
+    void *it = hal::allocRegion(sizeof(Items));
+    work.items = it ? new (it) Items() : nullptr;
+    if (!work.text || !work.scratch || !work.rec || !work.items) return freeWork(), depth = 0, false;
+    blk = &work;
+    mem::report(mem::WORK, WORK_NEED);
+    return true;
+}
+void release() {
+    if (--depth) return;
+    blk = nullptr;
+    freeWork();
+    mem::report(mem::WORK, 0);
+}
+struct Hold {
+    bool ok = hold();
+    ~Hold() {
+        if (ok) release();
+    }
+};
 
 std::atomic<bool> queued{false}, running{false}, waiting{false};
 uint32_t lastTry = 0;
@@ -188,8 +229,8 @@ Step organise(inbox::Entry &e) {
     char day[40];
     today(e.at, day, sizeof day);
     helper::Work w{blk->scratch, SCRATCH, blk->text, TEXT};
-    bool ok = helper::organize(blk->text, day, cats, blk->rec, nrec, w, blk->items, why, sizeof why) == helper::OK;
-    if (ok) ok = book::apply(e, blk->items, blk->rec, nrec, blk->scratch, why, sizeof why);
+    bool ok = helper::organize(blk->text, day, cats, blk->rec, nrec, w, *blk->items, why, sizeof why) == helper::OK;
+    if (ok) ok = book::apply(e, *blk->items, blk->rec, nrec, blk->scratch, why, sizeof why);
     if (!ok) {
         snprintf(e.err, sizeof e.err, "%s", why);
         if (++e.tries >= 3) e.state = inbox::FAIL;
@@ -216,6 +257,15 @@ void round(const char *) {
     }
     int seqs[64];
     int n = inbox::list(seqs, 64, false);
+    Hold h;
+    if (n && !h.ok) {   // no room in the heap now: the entries wait, tried again in 20 s (D59)
+        setAct(Phase::Net, tr("等内存", "Waiting for memory"));
+        waiting = true;
+        running = false;
+        changed();
+        return;
+    }
+    if (!h.ok) n = 0;
     // Heard first (docs/11 §3.2): every recording waiting goes to the recogniser before any entry goes
     // on to the model, so a round changes host once instead of twice an entry (each change: a new TLS
     // handshake). Where it stopped (no network, a failure), that entry and the ones after it wait.
@@ -266,7 +316,8 @@ void round(const char *) {
 // what she does with an entry (nb note / drop / retry), on the feiyu task, between rounds
 bool note(int seq, char *msg, int cap) {
     inbox::Entry e;
-    if (!blk) return snprintf(msg, cap, "no memory"), false;
+    Hold h;
+    if (!h.ok) return snprintf(msg, cap, "%s", tr("内存不够，稍后再试", "No memory now; try again later")), false;
     if (!inbox::load(seq, e)) return snprintf(msg, cap, "没有条目 %d", seq), false;
     if (e.state == inbox::DONE) return snprintf(msg, cap, "已经记过：%s", e.said), true;
     if (e.state == inbox::REC || (e.state == inbox::ASR && e.src == 'v')) return snprintf(msg, cap, "条目 %d 还没转写完", seq), false;
@@ -301,7 +352,8 @@ bool retry(int seq, char *msg, int cap) {
 
 // notes whose title, category or start hold any of the words (the latest MAX_RECENT), one a line
 int find(const char *q, char *out, int cap) {
-    if (!blk) return 0;
+    Hold h;
+    if (!h.ok) return 0;
     int nrec = book::recents(blk->rec, MAX_RECENT, blk->scratch), n = 0, hits = 0;
     out[0] = 0;
     for (int i = 0; i < nrec && hits < 10; ++i) {
@@ -324,24 +376,22 @@ int find(const char *q, char *out, int cap) {
 }
 
 void begin() {
-    blk = static_cast<Block *>(mem::block(mem::WORK));
     reader = static_cast<char *>(mem::block(mem::READ));
-    if (!blk || !reader) {
-        blk = nullptr, reader = nullptr;
-        consoleWrite("ERR nb: no memory for the inbox (mem regions)");
+    if (!reader) {
+        consoleWrite("ERR nb: no memory for the reading text (mem regions)");
         return;
     }
-    mem::report(mem::WORK, sizeof(Block));
+    ready = true;
     mem::report(mem::READ, READER);
     inbox::countBoot();
     char l[96];
-    snprintf(l, sizeof l, "NB ready boot=%u work=%u bytes", (unsigned)inbox::bootNo(), (unsigned)sizeof(Block));
+    snprintf(l, sizeof l, "NB ready boot=%u work=%u bytes", (unsigned)inbox::bootNo(), (unsigned)WORK_NEED);
     consoleWrite(l);
     kick();
 }
 
 void kick() {
-    if (!blk) return;
+    if (!ready) return;
     bool expected = false;
     if (!queued.compare_exchange_strong(expected, true)) return;
     if (!tasks::feiyu(round, "")) queued = false;
