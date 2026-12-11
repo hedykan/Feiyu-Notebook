@@ -34,7 +34,8 @@ bool begin() {
     if (ok) return true;
     bool all = true;
     // the biggest first, while the heap is still in one piece
-    static const Id order[] = {TLS, WORK, TURN, REC, READ};
+    static const Id order[] = {TLS, REC, READ};
+    lentOut[TURN] = lentOut[WORK] = true;   // taken while used (D59)
     for (Id id : order) {
         Region &r = regions[id];
         void *b = hal::allocRegion(r.size);
@@ -56,9 +57,17 @@ Region region(Id id) {
     Region r = regions[id];
     if (r.kind == ARENA && blocks[id]) {
         r.used = arenas[id].used();
-        r.peak = arenas[id].peak();
+        if (arenas[id].peak() > r.peak) r.peak = arenas[id].peak();
     }
     return r;
+}
+
+bool take(Id id) { return regions[id].kind == ARENA && (lentOut[id] ? reclaim(id) : blocks[id] != nullptr); }
+
+void give(Id id) {
+    if (lentOut[id] || !blocks[id]) return;
+    if (arenas[id].peak() > regions[id].peak) regions[id].peak = arenas[id].peak();
+    lend(id);
 }
 
 void *block(Id id) { return regions[id].kind == BLOCK ? blocks[id] : nullptr; }
@@ -83,12 +92,14 @@ bool reclaim(Id id) {
     uint32_t size[Arena::MAX_POOLS] = {}, need = regions[id].size;
     int n = 0;
     while (need && n < Arena::MAX_POOLS) {
+        // the first piece at least RECLAIM_FIRST, or the whole of a region smaller than that (D59: the turn)
+        const uint32_t least = n ? RECLAIM_PIECE : need < RECLAIM_FIRST ? need : RECLAIM_FIRST;
         int big = hal::heapLargest();
         uint32_t want = need;
         if (big >= 0 && (uint32_t)big < want + 64) want = big > 64 ? ((uint32_t)big - 64) & ~7u : 0;   // the heap's header and the alignment
-        if (want < (n ? RECLAIM_PIECE : RECLAIM_FIRST) && want < need) break;
+        if (want < least && want < need) break;
         for (int t = 0; t < 4 && !(got[n] = hal::allocRegion(want)) && want >= 512; ++t) want -= 256;   // a little less
-        if (!got[n] || want < (n ? RECLAIM_PIECE : RECLAIM_FIRST)) {
+        if (!got[n] || want < least) {
             if (got[n]) hal::freeRegion(got[n]), got[n] = nullptr;
             break;
         }
@@ -126,7 +137,7 @@ void dump(LineCtxFn emit, void *ctx) {
         uint32_t used = (Id)i == NET && hal::radioHeap() > r.used ? hal::radioHeap() : r.used;
         uint32_t peak = r.peak > used ? r.peak : used;
         snprintf(line, sizeof line, "MEM %s size=%u used=%u peak=%u kind=%s%s", r.name, (unsigned)r.size, (unsigned)used,
-                 (unsigned)peak, KIND[r.kind], r.kind != RESERVE && !blocks[i] ? " missing" : "");
+                 (unsigned)peak, KIND[r.kind], lentOut[i] ? " in-heap" : r.kind != RESERVE && !blocks[i] ? " missing" : "");
         out(line);
     }
     snprintf(line, sizeof line, "MEM boot hal=%d/%d regions=%d/%d tasks=%d/%d", bootHeap[BOOT_HAL], bootLargest[BOOT_HAL],

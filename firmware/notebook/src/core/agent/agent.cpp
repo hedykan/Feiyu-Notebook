@@ -1056,8 +1056,9 @@ void answerOnce(const char *question, bool again) {
     st.work = 0;
     st.heapMin = -1;
     Arena &arena = mem::arena(mem::TURN);
-    arena.reset();
-    Mem *m = static_cast<Mem *>(arena.alloc(sizeof(Mem)));
+    bool held = mem::take(mem::TURN);   // from the heap while she answers (D59)
+    if (held) arena.reset();
+    Mem *m = held ? static_cast<Mem *>(arena.alloc(sizeof(Mem))) : nullptr;
     bool out = false;
     char why[112] = "";
     if (!m) {
@@ -1257,7 +1258,7 @@ void answerOnce(const char *question, bool again) {
         }
         st.seconds = (hal::ms() - t0) / 1000;
     }
-    arena.reset();
+    if (held) arena.reset(), mem::give(mem::TURN);
     tr::setStep(0);
     pausedNow = false;
     saidWaiting = false;
